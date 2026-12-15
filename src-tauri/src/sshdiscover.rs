@@ -137,7 +137,7 @@ fn said_at(addresses: &[Ipv4Addr]) -> Vec<Said> {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Asked { open: bool, key: Option<String>, said: Said }
 
-fn hex(key: &[u8]) -> String { key.iter().map(|byte| format!("{byte:02x}")).collect() }
+use crate::sshaccount::hex;
 
 fn ssh_at(addresses: &[Ipv4Addr], wait: Duration) -> Vec<Option<Option<String>>> {
     std::thread::scope(|scope| {
@@ -183,9 +183,9 @@ fn carry_accounts(found: &mut [Value]) {
     }
 }
 
-fn keys_to_read(found: &[Value]) -> Vec<Ipv4Addr> {
+fn keys_to_read(found: &[Value], kept: bool) -> Vec<Ipv4Addr> {
     let answering = || found.iter().filter(|row| row["ssh"] == true);
-    if !answering().any(|row| row["user"].is_string()) || !answering().any(|row| !row["user"].is_string()) { return Vec::new(); }
+    if !(kept || answering().any(|row| row["user"].is_string())) || !answering().any(|row| !row["user"].is_string()) { return Vec::new(); }
     answering().filter(|row| !row["key"].is_string()).filter_map(|row| row["address"].as_str()?.parse().ok()).take(16).collect()
 }
 
@@ -269,12 +269,14 @@ pub fn discover() -> Value {
     for row in on_card.into_iter().chain(local) {
         if !found.iter().any(|f| f["address"] == row["address"]) { found.push(row); }
     }
-    let unread = keys_to_read(&found);
+    let kept = crate::sshaccount::known();
+    let unread = keys_to_read(&found, !kept.is_empty());
     for (ip, key) in unread.iter().zip(ssh_at(&unread, PROBE_TAILNET)) {
         let Some(key) = key.flatten() else { continue };
         if let Some(row) = found.iter_mut().find(|row| row["address"] == ip.to_string()) { row["key"] = json!(key); }
     }
     carry_accounts(&mut found);
+    crate::sshaccount::fill(&mut found, &kept);
     for row in &mut found {
         if let Some(row) = row.as_object_mut() { row.remove("key"); }
     }
@@ -376,7 +378,7 @@ mod tests {
             row("192.168.1.40", "Home", None, true, None),
             json!({ "name": "old row", "address": "192.168.1.41", "ssh": true }),
         ];
-        assert_eq!(keys_to_read(&found), vec![Ipv4Addr::new(192, 168, 1, 40), Ipv4Addr::new(192, 168, 1, 41)]);
+        assert_eq!(keys_to_read(&found, false), vec![Ipv4Addr::new(192, 168, 1, 40), Ipv4Addr::new(192, 168, 1, 41)]);
         found[3]["key"] = json!("07e2");
         found[4]["key"] = json!("c4e4");
         carry_accounts(&mut found);
@@ -387,7 +389,8 @@ mod tests {
         assert_eq!(found[0]["user"], "alex");
         let nobody = vec![row("192.168.50.2", "StarVPN", None, true, None), row("192.168.1.40", "Home", None, true, None)];
         let everybody = vec![row("100.64.10.30", "Tailscale", Some("alex"), true, None)];
-        assert!(keys_to_read(&nobody).is_empty() && keys_to_read(&everybody).is_empty());
+        assert!(keys_to_read(&nobody, false).is_empty() && keys_to_read(&everybody, false).is_empty() && keys_to_read(&everybody, true).is_empty());
+        assert_eq!(keys_to_read(&nobody, true).len(), 2, "an account kept here may be one of theirs");
         let mut same = vec![row("100.64.10.30", "Tailscale", Some("alex"), true, None), row("192.168.50.2", "StarVPN", None, true, None)];
         carry_accounts(&mut same);
         assert!(same[1]["user"].is_null());

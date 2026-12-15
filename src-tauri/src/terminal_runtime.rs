@@ -557,6 +557,29 @@ pub fn process_generation(pid:u32)->Option<u64> {
 #[cfg(not(windows))]
 pub fn process_generation(_pid:u32)->Option<u64> { None }
 
+/// Waits for the ssh `pid` and says whether the other computer let it in: it ended well, or it is still connected
+/// after `stays`, longer than a server keeps one that did not sign in. A password or host-key question left open
+/// that long has lost its connection.
+#[cfg(windows)]
+pub(crate) fn ssh_got_in(pid:u32,generation:u64,stays:Duration)->bool {
+    use windows::Win32::Foundation::{CloseHandle,WAIT_OBJECT_0,WAIT_TIMEOUT};
+    use windows::Win32::System::Threading::{OpenProcess,WaitForSingleObject,GetExitCodeProcess,PROCESS_QUERY_LIMITED_INFORMATION,PROCESS_SYNCHRONIZE};
+    unsafe {
+        let Ok(handle)=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_SYNCHRONIZE,false,pid) else { return false; };
+        // The handle holds the process, so its id cannot go to another one while this is checked and waited for.
+        let mut code=1u32;
+        let got_in=process_generation(pid)==Some(generation) && match WaitForSingleObject(handle,stays.as_millis() as u32) {
+            WAIT_OBJECT_0 => GetExitCodeProcess(handle,&mut code).is_ok() && code==0,
+            WAIT_TIMEOUT => tcp_peer(pid,None).is_some(),
+            _ => false,
+        };
+        let _=CloseHandle(handle);
+        got_in
+    }
+}
+#[cfg(not(windows))]
+pub(crate) fn ssh_got_in(_pid:u32,_generation:u64,_stays:Duration)->bool { false }
+
 #[cfg(not(windows))]
 fn platform_capture(_roots:&[u32])->Processes { Processes::default() }
 
@@ -786,6 +809,21 @@ mod tests {
         assert_eq!(ssh_remote("ssh lab-pc ls -l codex").unwrap().agent,None);
         assert_eq!(ssh_remote("ssh -p 2222 lab-pc").unwrap().agent,None);
         assert_eq!(ssh_remote("ssh -p 2222 lab-pc").unwrap().port,Some(2222));
+    }
+    #[cfg(windows)]
+    #[test] fn an_ssh_got_in_when_it_ended_well_or_is_still_connected() {
+        let run=|line:&str| std::process::Command::new("cmd.exe").args(["/d","/c",line]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        for (line,expected) in [("exit 0",true),("exit 255",false),("exit 1",false)] {
+            let mut child=run(line);
+            let started=process_generation(child.id()).expect("a child that is held keeps its id");
+            assert!(!ssh_got_in(child.id(),started+1,Duration::from_secs(10)),"another process with that id");
+            assert_eq!(ssh_got_in(child.id(),started,Duration::from_secs(10)),expected,"{line}");
+            child.wait().unwrap();
+        }
+        let mut waiting=std::process::Command::new("ping.exe").args(["-n","30","127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let started=process_generation(waiting.id()).unwrap();
+        assert!(!ssh_got_in(waiting.id(),started,Duration::from_millis(200)),"still running, but connected to nothing");
+        waiting.kill().unwrap(); waiting.wait().unwrap();
     }
     #[test] fn ssh_line_keeps_how_it_got_there_on_this_side_only() {
         let r=ssh_remote(r#"ssh -i "C:\Users\me\my key" -J hop@jump.example:2200 -F C:\Users\me\.ssh\other box"#).unwrap();

@@ -146,6 +146,7 @@ mod sshsignins;
 mod sunshine;
 mod sshhost;
 mod sshdiscover;
+mod sshaccount;
 mod tailnet_card;
 mod sshupload;
 mod terminal_host;
@@ -1826,6 +1827,7 @@ fn bridge_sync(
         "moonlightStream" => moonlight::stream(S(0), S(1))?,
         "sshHostApply" => sshhost::apply(A(0), false)?,
         "sshDiscover" => sshdiscover::discover(),
+        "sshAccount" => sshaccount::check(A(0))?,
 
         "netOnline" => serde_json::json!(procs::internet_reachable()),
 

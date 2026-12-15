@@ -49,3 +49,17 @@
   .sshf-look .is-spinning { animation: none; }
 }
 
+/* The account of a computer saved without one: in Settings > SSH and on its card in a new space. */
+.ssh-ask { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; color: var(--text-secondary); }
+.ssh-ask label { flex: 1 1 240px; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.ssh-ask label span { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ssh-ask input {
+  flex: 1; min-width: 0; height: 26px; padding: 0 8px; border-radius: var(--radius-sm); outline: none;
+  background: var(--bg-input); border: 1px solid var(--border-secondary); color: var(--text-primary);
+  font-family: var(--font-mono); font-size: 12px; user-select: text; cursor: text;
+}
+.ssh-ask input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--bg-active); }
+.ssh-ask input[aria-invalid] { border-color: var(--danger); }
+.ssh-ask .stg-btn { flex: none; height: 26px; min-height: 0; padding: 0 10px; font-size: 12px; border-radius: var(--radius-sm); }
+.ssh-ask p { flex: 1 0 100%; margin: 0; font-size: 11.5px; line-height: 1.4; color: var(--text-tertiary); }
+.ssh-ask p.is-bad { color: var(--danger); }

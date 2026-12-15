@@ -4,10 +4,12 @@ import { createCommandSession } from './create-terminal-session';
 import { expectSshLaunch, useSshLaunchStore } from './ssh-launch';
 import { writeTerminal } from './terminal-input';
 import { SSH_PLAIN, continuedAgentLine, folderToReturnTo, typedSshLine, type SshComputer } from './ssh-computers';
-import { sshComputer, sshLine } from '../stores/ssh-computers-store';
+import { settleSshAccount, sshComputer, sshLine } from '../stores/ssh-computers-store';
+import { useToastStore } from '../stores/toast-store';
 import { useTerminalStore } from '../stores/terminal-store';
 import { useSettingsStore } from '../stores/settings-store';
 import { useCliCapsStore } from '../stores/cli-caps-store';
+import { captureWorkspaceProjectContext } from '../stores/enhanced-workspace-store';
 import { spacePermissionFor, spacePermissionLaunch, type SpacePermission } from './agent-launch-options';
 
 type CommandOptions = Parameters<typeof createCommandSession>[0];
@@ -78,14 +80,32 @@ export async function switchRemoteAgent(id: string, cliId: string, extraArgs: st
   writeTerminal(id, '\r');
 }
 
+const ACCOUNT_WAIT_MS = 12_000;
+
+/**
+ * A computer saved without its account gets it before ssh is typed, or ssh would sign in as the account here. Over
+ * a slow network the terminal opens without it after a while; what is found out later is kept for the next one.
+ */
+async function withAccount(computer: SshComputer): Promise<SshComputer> {
+  if (computer.user) return computer;
+  const told = await Promise.race([settleSshAccount(computer.id), delay(ACCOUNT_WAIT_MS).then(() => null)]);
+  if (told?.state === 'refused' && !told.user) {
+    useToastStore.getState().addToast('error', `${computer.name} did not let ${told.tried} in. Write your account there in Settings > SSH.`, 9000);
+  }
+  return sshComputer(computer.id) ?? computer;
+}
+
 export async function openSshSession(
-  computer: SshComputer,
+  saved: SshComputer,
   cliId: string | null | undefined,
   options: Pick<CommandOptions, 'cwd' | 'signal' | 'onPreparationProgress' | 'name' | 'historyKey' | 'historyArchiveId'> = {},
   background = false,
   permission?: SpacePermission,
   resume = false,
 ): Promise<TerminalSession> {
+  const project = captureWorkspaceProjectContext(!!options.signal);
+  const computer = await withAccount(saved);
+  if (!project.isCurrent() || options.signal?.aborted) throw new DOMException('Terminal launch cancelled: project changed', 'AbortError');
   const cli = cliId && cliId !== SSH_PLAIN ? getAgentCli(cliId) : undefined;
   const admin = computer.admin ? await adminAllowed(computer, cli?.id) : false;
   const session = await createCommandSession({

@@ -321,7 +321,7 @@ fn ask_there(destination: &Destination, command: &str) -> Result<(String, String
 }
 
 /// How a computer is named in a file of host keys: its name, or `[name]:port` when the port is not ssh's own.
-fn known_hosts_name(host: &str, port: Option<u16>) -> String {
+pub(crate) fn known_hosts_name(host: &str, port: Option<u16>) -> String {
     match port.filter(|port| *port != 22) { Some(port) => format!("[{host}]:{port}"), None => host.to_string() }
 }
 

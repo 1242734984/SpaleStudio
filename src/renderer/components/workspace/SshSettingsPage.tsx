@@ -10,6 +10,7 @@ import { openRemotePage } from '../../lib/ssh-remote';
 import { cardNetworksHere, devicesCounted } from '../../lib/ssh-card-networks';
 import type { PhoneTrustStatus, SshFound, SshHostStatus } from '../../../shared/types';
 import { SshComputerForm } from './SshComputerForm';
+import { SshAccountAsk } from './SshAccountAsk';
 import { RemoteFiles } from './RemoteComputers';
 import { useRemoteStudio } from './RemoteStudio';
 import { SshSidePanel } from './SshSidePanel';
@@ -207,7 +208,8 @@ const SavedRow: React.FC<{ computer: SshComputer; found?: SshFound }> = ({ compu
           </button>
         </span>
       </div>
-      {found?.user && computer.user && found.user !== computer.user && (
+      {!computer.user && <div className="sss-sub"><SshAccountAsk computer={computer} /></div>}
+      {found?.studio && found.user && computer.user && found.user !== computer.user && (
         <div className="sss-sub is-note">
           <span>SpaleStudio on {computer.name} says the account there is <b>{found.user}</b>, not {computer.user}.</span>
           <button type="button" className="sss-btn" onClick={() => void setSshComputerUser(computer.id, found.user!)}>Use {found.user}</button>

@@ -1114,6 +1114,7 @@ impl Terminals {
         let seen = Instant::now();
         let processes = if fresh {crate::terminal_runtime::capture_for_input(&roots)} else {crate::terminal_runtime::capture(&roots)};
         if forced { *LAST_FRESH.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now()); }
+        crate::sshaccount::watch(&processes.rows);
         let mut attached = Vec::new();
         let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let unavailable = crate::terminal_runtime::Processes::default();

@@ -1,7 +1,7 @@
 import { useSettingsStore } from './settings-store';
 import { computerId, parseDestination, sshCommand, type Destination, type SshComputer } from '../lib/ssh-computers';
 import type { SecureKeyName } from '../../shared/secure-keys';
-import type { SshKeyMade, SshReach } from '../../shared/types';
+import type { SshAccountTold, SshKeyMade, SshReach } from '../../shared/types';
 
 const NONE: SshComputer[] = [];
 
@@ -62,6 +62,32 @@ export async function setSshComputerUser(id: string, user: string): Promise<void
   const keepPassword = !target.user;
   await useSettingsStore.getState().updateSettings({ sshComputers: all.map((computer) => (computer.id !== id ? computer
     : keepPassword ? { ...computer, user } : (({ password: _drop, ...rest }) => ({ ...rest, user }))(computer))) });
+}
+
+/** Which account gets in there, asked natively; null when this build or that computer cannot tell. */
+export async function askSshAccount(destination: Destination, id = ''): Promise<SshAccountTold | null> {
+  try {
+    return await window.spalestudio.sshAccount?.({
+      id, host: destination.host, user: destination.user, port: destination.port ?? 0, keyFile: useSettingsStore.getState().settings.sshKeyFile ?? '',
+    }) ?? null;
+  } catch { return null; }
+}
+
+const settling = new Map<string, Promise<SshAccountTold | null>>();
+
+/**
+ * Finds the account of a computer that was saved without one and keeps it with the computer. Several terminals
+ * opened on it at once ask once. The answer says when the account ssh would use was turned away.
+ */
+export function settleSshAccount(id: string): Promise<SshAccountTold | null> {
+  const computer = sshComputer(id);
+  if (!computer || computer.user) return Promise.resolve(null);
+  const asking = settling.get(id) ?? askSshAccount(computer, id).then(async (told) => {
+    if (told?.user && !sshComputer(id)?.user) await setSshComputerUser(id, told.user);
+    return told;
+  }).finally(() => settling.delete(id));
+  settling.set(id, asking);
+  return asking;
 }
 
 export async function forgetSshAdminChoice(key: string): Promise<void> {

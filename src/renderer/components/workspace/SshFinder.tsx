@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Monitor, Plus, RefreshCw, Smartphone } from 'lucide-react';
-import { setSshComputerUser, sshComputers, useSshComputers } from '../../stores/ssh-computers-store';
+import { setSshComputerUser, settleSshAccount, sshComputers, useSshComputers } from '../../stores/ssh-computers-store';
 import type { SshFound } from '../../../shared/types';
 import { cardNetworksHere, CARD_NETWORKS, listed } from '../../lib/ssh-card-networks';
 import './ssh-finder.css';
 
 
 export const LOOKING = `Looking on ${listed(['Tailscale', ...CARD_NETWORKS.map((card) => card.name)], 'and')} and your private networks…`;
+
+// Looking again does not knock again on a computer that turned the account away.
+const turnedAway = new Set<string>();
 
 export function useSshDiscovery(auto: boolean) {
   const [found, setFound] = useState<SshFound[] | null>(null);
@@ -22,8 +25,13 @@ export function useSshDiscovery(auto: boolean) {
       setFound(r.found);
       for (const computer of sshComputers()) {
         if (computer.user) continue;
-        const user = r.found.find((f) => f.user && sameComputer(computer, f))?.user;
+        const here = r.found.filter((f) => sameComputer(computer, f));
+        const user = here.find((f) => f.user)?.user;
+        const key = `${computer.id} ${computer.host}`;
         if (user) void setSshComputerUser(computer.id, user);
+        else if (here.some((f) => f.ssh) && !turnedAway.has(key)) {
+          void settleSshAccount(computer.id).then((told) => { if (told?.state === 'refused') turnedAway.add(key); });
+        }
       }
       if (!r.found.length) {
         const tailOn = r.tailscale.installed && !!r.tailscale.running;

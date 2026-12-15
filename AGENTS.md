@@ -185,6 +185,30 @@ fresh start as the fallback), and only in a folder the prompt gave as a whole pa
 once the agent draws its screen, so the tile keeps it while the agent runs (`notePromptSeen` in
 `lib/ssh-launch.ts`). `scripts/check-ssh-typed-restore.ts` holds the interface half.
 
+## A computer saved without its account gets it before ssh is typed
+
+An ssh that names no account signs in as the account of this computer, which another computer often does not know.
+The account of another computer is learned in two ways (`src-tauri/src/sshaccount.rs`). SpaleStudio there says it,
+only while it is open and its firewall rule is there (`tailnet_card.rs`). And this computer keeps the account an
+`ssh` in a terminal here got in with, an agent's own ssh included: one that named its account, went straight to an
+address of a private network or a tailnet, and ended with 0 or is still connected after three minutes
+(`ssh_got_in`). Nothing is sent to learn it but a question for the host key. They are kept in `ssh-accounts.json`
+in the data folder: address, port, account and host key, never anything secret.
+
+A host key is the computer. The same key at another address is the same computer on another network, so an account
+learned over Tailscale is used over StarVPN too; another key at a kept address is another computer, and the kept
+account is not used for it.
+
+`sshAccount` signs in with the key and hangs up: no shell, no command, no password, and a host key not known yet
+is trusted for that one try only, in a file that is deleted. It is asked only for a computer the person saves or
+opens, or one saved without an account, never for every computer found on a network. `refused` is said only when a
+key is the one way in; with a password possible, or with no key ready here, the answer is `unknown` and nothing is
+blocked. A name that only the StarVPN or Oray client knows becomes its address (`named_on`), unless that address
+turns the account away and the name itself leads somewhere that does not.
+
+Where nobody knows the account it is asked for (`SshAccountAsk.tsx`, on Settings > SSH and on the computer's card
+in a new space). `scripts/check-ssh-account.ts` and `scripts/check-ssh-account-browser.cjs` hold the interface half.
+
 ## The window and everything outside it speak one protocol
 
 There is one protocol, written down in `docs/protocol.md`, and one way into it: `request` in

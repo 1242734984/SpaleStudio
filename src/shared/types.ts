@@ -1449,6 +1449,15 @@ export interface SshFound {
   studio?: string | null;
 }
 
+/** How to sign in to a computer, as far as this one can tell: `user` is empty when nobody knows the account. */
+export interface SshAccountTold {
+  host: string;
+  user: string;
+  state: 'in' | 'refused' | 'unknown';
+  /** The account that was tried there, with this computer's key. */
+  tried: string;
+}
+
 export interface SshDiscovery {
   tailscale: { installed: boolean; running?: boolean };
   oray?: { installed: boolean; running?: boolean };
@@ -1565,6 +1574,7 @@ export interface IpcApi extends WorkflowAuthorityBridge {
   terminalHostStatus?: () => Promise<{ running: boolean; opens: boolean; admin: boolean; autoStart: boolean }>;
   terminalHostPrepare?: (admin: boolean) => Promise<{ running: boolean; opens: boolean; admin: boolean; autoStart: boolean }>;
   sshDiscover?: () => Promise<SshDiscovery>;
+  sshAccount?: (computer: SshReach) => Promise<SshAccountTold>;
   terminalHostAutoStart?: (on: boolean) => Promise<{ running: boolean; opens: boolean; admin: boolean; autoStart: boolean }>;
   phoneTrustStatus?: () => Promise<PhoneTrustStatus>;
   phoneTrustSet?: (on: boolean) => Promise<PhoneTrustStatus>;

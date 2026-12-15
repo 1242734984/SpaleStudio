@@ -3,6 +3,7 @@ import { KeyRound, LockKeyhole, Monitor, Plus, Server, Terminal as TerminalIcon,
 import { AGENT_CLIS } from '../../../shared/agent-clis';
 import { OpenMark, SshMark, openMarkKind } from '../layout/open-marks';
 import { SshComputerForm } from './SshComputerForm';
+import { SshAccountAsk } from './SshAccountAsk';
 import { SshFinder } from './SshFinder';
 import { forgetSshComputer, setSshComputerAdmin, useSshComputers } from '../../stores/ssh-computers-store';
 import { useSshPanelStore } from '../../stores/ssh-panel-store';
@@ -115,6 +116,7 @@ export const SshComputersSection: React.FC<SshComputersSectionProps> = ({
                 {confirming ? 'Forget it?' : 'Forget'}
               </button>
             </div>
+            <SshAccountAsk computer={computer} />
             <label className="sshc-own" title="The shells there are an administrator's. Allow administrator terminals once in Settings > SSH on that computer.">
               <input type="checkbox" checked={!!computer.admin} onChange={(e) => { void setSshComputerAdmin(computer.id, e.target.checked); }} />
               <span>As administrator</span>
