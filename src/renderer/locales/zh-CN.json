@@ -9270,6 +9270,8 @@
   "Start it": "启动",
   "Administrator terminals are not allowed on {0}": "{0} 上不允许管理员终端",
   "They have to be allowed once, in Settings > SSH on {0}. Open this terminal without administrator rights for now?": "需要先在 {0} 的“设置 > SSH”中允许一次。现在先不以管理员权限打开此终端吗？",
-  "Open without them": "不以管理员权限打开"
+  "Open without them": "不以管理员权限打开",
+  "Agents use the browser on their own computer": "智能体使用其所在电脑上的浏览器",
+  "The Claude extension shows the browsers of all your computers as if they were here. An agent started on this computer goes to the one that is on it. Turn this off to choose a browser on another computer yourself.": "Claude 扩展会把您所有电脑上的浏览器都显示得像在这里一样。在此电脑上启动的智能体会使用这台电脑上的浏览器。关闭此项后，您可以自己选择另一台电脑上的浏览器。"
  }
 }

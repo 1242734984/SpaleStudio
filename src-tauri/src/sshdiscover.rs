@@ -225,7 +225,19 @@ fn cards_found() -> Vec<(&'static str, Value, Vec<Value>)> {
     })
 }
 
-pub fn discover() -> Value {
+pub fn discover() -> Value { find(private_networks()) }
+
+/// The computers on the person's own private networks (Tailscale, StarVPN, Oray) right now. Nothing on the local
+/// network is tried one address after another for this.
+pub fn connected() -> Vec<Value> { find(Vec::new())["found"].as_array().cloned().unwrap_or_default() }
+
+/// Whether an ssh server answers at a computer's address or name.
+pub fn ssh_answers(host: &str) -> bool {
+    use std::net::ToSocketAddrs;
+    (host, 22).to_socket_addrs().is_ok_and(|mut to| to.any(|to| TcpStream::connect_timeout(&to, PROBE_TAILNET).is_ok()))
+}
+
+fn find(networks: Vec<Network>) -> Value {
     let on_cards = std::thread::spawn(cards_found);
     let tail = crate::sshhost::tailscale();
     let mut found: Vec<Value> = Vec::new();
@@ -244,7 +256,6 @@ pub fn discover() -> Value {
             "user": asked.said.as_ref().map(|s| s.0.clone()), "studio": asked.said.as_ref().map(|s| s.2.clone()),
         }));
     }
-    let networks = private_networks();
     let mut local: Vec<Value> = Vec::new();
     for net in &networks {
         let open = ssh_open(&hosts(net), PROBE);

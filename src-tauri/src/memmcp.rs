@@ -640,6 +640,7 @@ pub fn tools() -> Value {
     if let Some(rows) = list.as_array_mut() {
         rows.push(crate::agent_secrets::mcp_tool());
         rows.push(crate::i18n::mcp_tool());
+        rows.push(crate::this_computer::mcp_tool());
     }
     list
 }
@@ -746,34 +747,22 @@ fn memory_tools() -> Value {
 }
 
 const INSTRUCTIONS: &str = "\
-SpaleMemory is this project's memory: plain Markdown notes linked by [[title]]. \
-It has three areas. Wiki is the reference shelf — entries written to be read \
-again, and the half to trust when two notes disagree. Raw is what was dropped in \
-unsorted; SpaleStudio distils it into Wiki over time. Output is what agents \
-wrote, and is where memory_write files a new memory. \
-Search before answering a question about a past decision, a root cause or a \
-convention, and prefer what Wiki says. Write one memory when you learn something \
-that will still be true in three weeks and is not obvious from reading the code. \
-Titles are the identity: link to the exact title memory_write returns. \
-Use memory whenever it helps: as you start a task and while you work on it. If no hub covers \
-the project yet, the first memory call creates it in this server's project folder, \
-preserving existing notes; memory_init does the same on its own. \
-Do not write .spalememory files by hand. \
-When running inside SpaleStudio, use only the Browser in your own workspace for every web page, \
-test page and preview you open, including local HTML and SVG files. Run Node with the path \
-from SPALE_BUS_HELPER, then browser and the HTTP(S) URL as separate arguments. For local files, \
-use a preview server bound only to loopback (127.0.0.1 or ::1) and scoped to the required preview \
-directory, then pass its HTTP URL to that helper. Never open a local path or file:// URL through \
-the OS. Do not launch the machine default browser or any external browser for pages or previews: \
-no Start-Process, Invoke-Item, cmd /c start, explorer, open, xdg-open or direct Chrome/Edge launch. \
-If the helper is missing, unavailable or refuses the request, report the limitation and use no \
-external-browser fallback. Keep the URL and token private where appropriate. Acceptance is not \
-proof that the page loaded or that browser interactions passed. The helper only opens a page; \
-to read, click or test one, use the spale-browser skill. Open a page you will build with helpers \
-there first, and start none until the person has allowed it. Do not claim browser testing without \
-observing it. \
-When you need a password, API key or token, call request_secret instead of asking in chat. \
-When the person asks to change the language of SpaleStudio itself, call studio_language.";
+SpaleMemory is this project's memory: Markdown notes linked by [[title]]. Wiki is the part to trust; Raw is \
+unsorted; Output is where memory_write files. Use it as you start a task and while you work: search before answering \
+about a past decision, cause or convention, and write one memory when you learn something still true in three weeks \
+that the code does not show. Link to the exact title it returns. The first call creates a missing hub. Do not edit \
+.spalememory by hand. \
+Inside SpaleStudio open web pages, tests and previews, local HTML and SVG too, only in your workspace's Browser: run \
+Node with the path from SPALE_BUS_HELPER, then browser and an HTTP(S) URL. Serve local files from a loopback-only \
+server limited to their folder. Never use the default or an external browser for them (no start, Start-Process, \
+Invoke-Item, explorer, open, xdg-open); if the helper is missing or refuses, say so. It only opens a page: to read, \
+click or test one use the spale-browser skill, and claim no test you did not see. Open a page you will build with \
+helpers there first, and start none until the person allowed it. \
+For a password, API key or token call request_secret, never ask in chat. To change SpaleStudio's language call \
+studio_language.";
+
+/// The line about the computer comes first: whatever is cut, an agent knows where it is.
+fn instructions(line: &str) -> String { format!("{line}\n{INSTRUCTIONS}") }
 
 pub fn call_tool(ctx: &Ctx, name: &str, args: &Value) -> Result<Value, String> {
     match name {
@@ -787,6 +776,7 @@ pub fn call_tool(ctx: &Ctx, name: &str, args: &Value) -> Result<Value, String> {
         "memory_daily" => tool_daily(ctx, args),
         crate::agent_secrets::TOOL => crate::agent_secrets::mcp_call(args),
         crate::i18n::TOOL => crate::i18n::mcp_call(args),
+        crate::this_computer::TOOL => crate::this_computer::mcp_call(args),
         _ => Err(format!("{name} is not a tool this server has.")),
     }
 }
@@ -835,7 +825,7 @@ pub fn handle(ctx: &Ctx, req: &Value) -> Option<Value> {
                     "protocolVersion": asked,
                     "capabilities": { "tools": { "listChanged": false } },
                     "serverInfo": { "name": SERVER_NAME, "version": SERVER_VERSION },
-                    "instructions": INSTRUCTIONS,
+                    "instructions": instructions(&crate::this_computer::line()),
                 }),
             )
         }
@@ -1589,6 +1579,15 @@ mod tests {
     }
 
     #[test]
+    fn the_instructions_fit_what_claude_code_reads() {
+        // Claude Code reads the first 2 KB of a server's instructions and drops the rest.
+        let told = instructions(&crate::this_computer::longest_line());
+        assert!(told.len() <= 2048, "{} bytes", told.len());
+        assert!(told.starts_with("You run on the computer "));
+        assert!(told.ends_with("studio_language."));
+    }
+
+    #[test]
     fn a_whole_conversation_over_the_dispatcher() {
         let (_h, _hubpath, ctx) = hub("rpc");
         let init = handle(
@@ -1630,7 +1629,8 @@ mod tests {
                 "memory_recent",
                 "memory_daily",
                 "request_secret",
-                "studio_language"
+                "studio_language",
+                "computers",
             ]
         );
         for name in &names {

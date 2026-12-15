@@ -568,6 +568,8 @@ export interface AppSettings {
   theme: ThemeMode;
   language?: string;
   browserTarget?: 'app' | 'system';
+  /** Claude Code's browser extension goes to the browser on this computer, not to one on another of the person's. On unless turned off. */
+  agentsOwnBrowser?: boolean;
   sidebarRevealMode?: 'hover' | 'manual';
   /** Sidebar notices the person closed: kept here as well as in the webview's storage, so a closed notice stays
    *  closed after an update or a run that was ended before the webview wrote its storage to disk. */

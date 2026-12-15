@@ -219,6 +219,29 @@ the user's own level, no administrator), and the same ssh is typed again in the 
 picked. Nothing is made there without that yes, and nothing at all where starting it from elsewhere was turned off.
 `scripts/check-ssh-studio-closed.ts` holds the interface half.
 
+## An agent knows which computer it is on
+
+A person's agents run on several of their computers, and an agent reaches the others over ssh and through the Claude
+extension, which lists the browsers of all of them under one account. Its names ("Browser 1") and its `isLocal`
+(the system is the same) do not say which computer a browser is on, and Claude Code goes back to the one it used
+last (`chromeExtension.pairedDeviceId` in its `.claude.json`), also when that one is somewhere else.
+
+`src-tauri/src/this_computer.rs` is the one place that knows: the name of this computer, and the browsers on it, read
+from what the extension keeps in each Chromium profile (`leveldb.rs`: read only, two fields, never its sign-in). It
+does two things with that, both for the computer the agent's own process is on:
+
+- Claude Code's kept browser is moved to one on this computer, before SpaleStudio starts it and once as the app
+  starts, for the person's own settings and every account's. A browser here that the person picked stays. Off with
+  Settings > System, "Agents use the browser on their own computer" (`agentsOwnBrowser`).
+- Every agent with SpaleMemory is told it first thing, in the memory server's instructions (`line`), and can ask for
+  the person's other computers and whether each is connected now (the `computers` tool). That asks the private
+  networks' own lists and tries saved computers; it never tries the local network address by address.
+
+Claude Code reads only the first 2 KB of a server's instructions, and Codex shows its model only the first 240
+characters or so. So the line stands first, with what matters most at its start, and a new sentence takes the place
+of another; tests in `memmcp.rs` and `this_computer.rs` hold both lengths. Codex also starts the server without
+COMPUTERNAME, so the name is asked of Windows.
+
 ## A workspace that is closed is gone from the screen at once
 
 Ending the programs of a workspace takes time (an agent has 1.2 s to leave after Ctrl+C). The workspace stays open

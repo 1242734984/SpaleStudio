@@ -36,6 +36,7 @@ export const SystemSection: React.FC = () => {
   useEffect(() => {
     if (!loaded) void load();
   }, [loaded, load]);
+  const ownBrowser = useSettingsStore((s) => s.settings.agentsOwnBrowser !== false);
   useSettingsStore(s => s.settings.chat?.folder);
   useChatPreferencesStore(s => s.preferences);
   const chatsFolder = chatFolder();
@@ -73,6 +74,14 @@ export const SystemSection: React.FC = () => {
         desc="Start when you sign in, with no window, and keep running when the window is closed, so your other computers can reach it. The same as turning on the tray and the three switches above."
         on={keepsRunningAsServer(tray)}
         onToggle={() => void setTray(serverSwitch(!keepsRunningAsServer(tray)))}
+      />
+
+      <div className="settings-group-label">Agents</div>
+      <ToggleRow
+        label="Agents use the browser on their own computer"
+        desc="The Claude extension shows the browsers of all your computers as if they were here. An agent started on this computer goes to the one that is on it. Turn this off to choose a browser on another computer yourself."
+        on={ownBrowser}
+        onToggle={() => void useSettingsStore.getState().updateSettings({ agentsOwnBrowser: !ownBrowser })}
       />
 
       <div className="settings-group-label">Chats</div>

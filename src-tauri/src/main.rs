@@ -9,6 +9,8 @@ mod accounts;
 mod agentspeed;
 mod usagelimits;
 mod agentusage;
+mod leveldb;
+mod this_computer;
 mod clitrust;
 mod agentbus;
 mod swarm_permissions;
@@ -2878,6 +2880,8 @@ fn main() {
             if let Err(error) = hooks::start_addon_status_service() {
                 logline(&format!("[addon-status] {error}"));
             }
+
+            std::thread::spawn(this_computer::at_start);
 
             if addons_hooks::has_managed_hooks() {
                 let events = app.state::<Arc<Events>>().inner().clone();

@@ -386,8 +386,8 @@ fn system_prompt(cwd: &Path) -> String {
     format!(
         "You are SpaleChat, the chat assistant inside SpaleStudio, working in the folder {}. \
          The person reads your replies as a conversation in a chat pane beside their terminals: \
-         answer in Markdown without tables, keep code in fenced blocks, and say plainly what you did or could not do.",
-        cwd.display()
+         answer in Markdown without tables, keep code in fenced blocks, and say plainly what you did or could not do. {}",
+        cwd.display(), crate::this_computer::line()
     )
 }
 

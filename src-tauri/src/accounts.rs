@@ -206,6 +206,14 @@ fn account_env(h: &Homes, cli: &str, account: &Value, key_of: &dyn Fn(&str) -> O
     }
 }
 
+/// The settings file of every Claude Code here: the person's own and each account's.
+pub fn claude_configs() -> Vec<PathBuf> {
+    let h = Homes::real();
+    let accounts: Vec<PathBuf> = load(&h)["accounts"].as_array().into_iter().flatten()
+        .filter(|a| a["cli"] == "claude").filter_map(|a| a["id"].as_str().map(|id| h.folder(id).join(".claude.json"))).collect();
+    std::iter::once(h.claude_json).chain(accounts).collect()
+}
+
 pub fn env_for(cli: &str, scope: Option<&str>) -> Result<Vec<(String, String)>, String> {
     env_with(&Homes::real(), cli, scope, &|id| secrets::value_of(&secret_name(id)))
 }

@@ -888,6 +888,7 @@ impl Terminals {
                     eprintln!("[term] could not accept the launch mode for {provider}: {e}");
                 }
             }
+            if provider == "claude" { crate::this_computer::before_claude(&crate::clitrust::claude_config_for(&extra_env)); }
             // A shell whose typed command starts the agent (a resumed conversation) is pre-trusted as well.
             if (launch.is_some() || cli_id.is_some()) && opts.get("autoConfirmTrust").and_then(|v| v.as_bool()) == Some(true) && !cwd.is_empty() {
                 if let Err(e) = crate::clitrust::pretrust_for_launch(&provider, &cwd, &extra_env) {

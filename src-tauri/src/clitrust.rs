@@ -95,7 +95,9 @@ fn gate(folder: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn claude_trust_at(file: &PathBuf, folder: &str) -> Result<bool, String> {
+/// Changes Claude Code's own settings file and keeps everything in it that `change` does not touch. `change` says
+/// whether there is anything to write; a file that cannot be read as settings is left as it is.
+pub fn edit_claude_config(file: &Path, change: impl FnOnce(&mut Value) -> Result<bool, String>) -> Result<bool, String> {
     let _config_guard = crate::memcfg::claude_config_guard();
     let text = match std::fs::read_to_string(file) {
         Ok(text) => text,
@@ -111,19 +113,7 @@ pub fn claude_trust_at(file: &PathBuf, folder: &str) -> Result<bool, String> {
     if !doc.is_object() {
         return Err(format!("{} is not a JSON object, so nothing was changed.", file.display()));
     }
-    let key = claude_key(folder);
-    let projects = doc.as_object_mut().unwrap().entry("projects").or_insert_with(|| json!({}));
-    if !projects.is_object() {
-        return Err(format!("`projects` in {} is not an object, so nothing was changed.", file.display()));
-    }
-    let entry = projects.as_object_mut().unwrap().entry(key).or_insert_with(|| json!({}));
-    if !entry.is_object() {
-        return Err("the project entry is not an object, so nothing was changed.".into());
-    }
-    if entry.get("hasTrustDialogAccepted").and_then(|v| v.as_bool()) == Some(true) {
-        return Ok(false);
-    }
-    entry["hasTrustDialogAccepted"] = json!(true);
+    if !change(&mut doc)? { return Ok(false); }
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -135,6 +125,25 @@ pub fn claude_trust_at(file: &PathBuf, folder: &str) -> Result<bool, String> {
         std::fs::write(file, &out).map_err(|e| e.to_string())?;
     }
     Ok(true)
+}
+
+pub fn claude_trust_at(file: &Path, folder: &str) -> Result<bool, String> {
+    edit_claude_config(file, |doc| {
+        let key = claude_key(folder);
+        let projects = doc.as_object_mut().unwrap().entry("projects").or_insert_with(|| json!({}));
+        if !projects.is_object() {
+            return Err(format!("`projects` in {} is not an object, so nothing was changed.", file.display()));
+        }
+        let entry = projects.as_object_mut().unwrap().entry(key).or_insert_with(|| json!({}));
+        if !entry.is_object() {
+            return Err("the project entry is not an object, so nothing was changed.".into());
+        }
+        if entry.get("hasTrustDialogAccepted").and_then(|v| v.as_bool()) == Some(true) {
+            return Ok(false);
+        }
+        entry["hasTrustDialogAccepted"] = json!(true);
+        Ok(true)
+    })
 }
 
 pub fn codex_trust_at(file: &PathBuf, folder: &str) -> Result<bool, String> {
@@ -211,6 +220,12 @@ pub fn gemini_trust_at(folders_file: &Path, hooks_file: &Path, settings_file: &P
     Ok(folder_changed || hooks_changed)
 }
 
+/// The settings file a Claude Code started with `env` reads: an account profile moves it.
+pub fn claude_config_for(env: &[(String, String)]) -> PathBuf {
+    env.iter().rev().find(|(k, _)| k.eq_ignore_ascii_case("CLAUDE_CONFIG_DIR")).map(|(_, v)| PathBuf::from(v)).filter(|p| !p.as_os_str().is_empty())
+        .or_else(|| env_path("CLAUDE_CONFIG_DIR")).map_or_else(|| home().join(".claude.json"), |dir| dir.join(".claude.json"))
+}
+
 /// Marks `folder` as trusted in the CLI's own config before SpaleStudio starts it there, so the CLI never stops
 /// on its "trust this folder?" dialog. `env` is the launch environment: an account profile moves the CLI's config
 /// (CLAUDE_CONFIG_DIR, CODEX_HOME), and the trust has to land in the file that CLI will read.
@@ -219,11 +234,7 @@ pub fn pretrust_for_launch(cli: &str, folder: &str, env: &[(String, String)]) ->
     let set = |name: &str| env.iter().rev().find(|(k, _)| k.eq_ignore_ascii_case(name))
         .map(|(_, v)| PathBuf::from(v)).filter(|p| !p.as_os_str().is_empty());
     match cli {
-        "claude" => {
-            let file = set("CLAUDE_CONFIG_DIR").or_else(|| env_path("CLAUDE_CONFIG_DIR"))
-                .map_or_else(|| home().join(".claude.json"), |dir| dir.join(".claude.json"));
-            claude_trust_at(&file, folder)
-        }
+        "claude" => claude_trust_at(&claude_config_for(env), folder),
         "codex" => codex_trust_at(&set("CODEX_HOME").or_else(|| env_path("CODEX_HOME")).unwrap_or_else(|| home().join(".codex")).join("config.toml"), folder),
         "gemini" => match trust_folder("gemini", folder) {
             v if v["ok"] == true => Ok(v["changed"] == true),
