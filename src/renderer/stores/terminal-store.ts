@@ -56,9 +56,14 @@ async function closeAgentPtyGently(id: string): Promise<void> {
     try { void Promise.resolve(writeTerminal(id, '\x03')).catch(() => {}); }
     catch { }
   };
-  write();
-  window.setTimeout(write, 250);
-  await new Promise<void>(resolve => window.setTimeout(resolve, AGENT_EXIT_GRACE_MS));
+  // Most agents leave at the second Ctrl+C: the rest of the grace is only for one that does not.
+  await new Promise<void>(resolve => {
+    const done = () => { window.clearTimeout(again); window.clearTimeout(grace); off?.(); resolve(); };
+    const off = window.spalestudio.onTerminalExit?.(ended => { if (ended === id) done(); });
+    const again = window.setTimeout(write, 250);
+    const grace = window.setTimeout(done, AGENT_EXIT_GRACE_MS);
+    write();
+  });
   await window.spalestudio.terminalClose(id);
 }
 

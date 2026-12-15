@@ -209,6 +209,26 @@ turns the account away and the name itself leads somewhere that does not.
 Where nobody knows the account it is asked for (`SshAccountAsk.tsx`, on Settings > SSH and on the computer's card
 in a new space). `scripts/check-ssh-account.ts` and `scripts/check-ssh-account-browser.cjs` hold the interface half.
 
+### SpaleStudio closed on the other computer
+
+A terminal on a saved computer is given by the SpaleStudio there (`--attach`), which starts itself from a task of
+its own, "Open SpaleStudio". One from before 1.8.73 never made that task, so it can only refuse. The person here is
+then asked whether to start it (`src/renderer/lib/ssh-studio-closed.ts`), once for a computer however many terminals
+were opened on it: a yes makes the same task over there (`allow_open_there` in `src-tauri/src/terminal_host.rs`, at
+the user's own level, no administrator), and the same ssh is typed again in the same tile with the agent that was
+picked. Nothing is made there without that yes, and nothing at all where starting it from elsewhere was turned off.
+`scripts/check-ssh-studio-closed.ts` holds the interface half.
+
+## A workspace that is closed is gone from the screen at once
+
+Ending the programs of a workspace takes time (an agent has 1.2 s to leave after Ctrl+C). The workspace stays open
+underneath until every one has ended, and comes back with the reason when one does not: that is what keeps a
+terminal from being lost. But nothing of it is seen meanwhile. Its row fades once and is left out of the sidebar,
+and the work area shows nothing of it (`src/renderer/stores/closing-workspaces-store.ts`, set by
+`animateWorkspaceClose`). Every way to close or delete a workspace by hand goes through `closeRow` in
+`layout/Sidebar.tsx`, so a new one does too. `scripts/check-navigation-motion-browser.cjs`,
+`scripts/check-space-close-batch.cjs` and `scripts/check-terminal-close.cjs` hold this.
+
 ## The window and everything outside it speak one protocol
 
 There is one protocol, written down in `docs/protocol.md`, and one way into it: `request` in

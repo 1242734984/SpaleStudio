@@ -9263,6 +9263,13 @@
   "From {0} to everyone": "{0} 发给所有人",
   "From {0} to you": "{0} 发给你",
   "From {0} to {1}": "{0} 发给 {1}",
-  "From you to {0}": "你发给 {0}"
+  "From you to {0}": "你发给 {0}",
+  "Closing {0}…": "正在关闭 {0}…",
+  "SpaleStudio is not open on {0}": "{0} 上没有打开 SpaleStudio",
+  "Terminals on {0} are opened by SpaleStudio there. Start it now? Its window opens on {1}, and this terminal then continues by itself.": "{0} 上的终端由那里的 SpaleStudio 打开。现在启动它吗？它的窗口会在 {1} 上打开，然后此终端会自动继续。",
+  "Start it": "启动",
+  "Administrator terminals are not allowed on {0}": "{0} 上不允许管理员终端",
+  "They have to be allowed once, in Settings > SSH on {0}. Open this terminal without administrator rights for now?": "需要先在 {0} 的“设置 > SSH”中允许一次。现在先不以管理员权限打开此终端吗？",
+  "Open without them": "不以管理员权限打开"
  }
 }

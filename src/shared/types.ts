@@ -1575,6 +1575,8 @@ export interface IpcApi extends WorkflowAuthorityBridge {
   terminalHostPrepare?: (admin: boolean) => Promise<{ running: boolean; opens: boolean; admin: boolean; autoStart: boolean }>;
   sshDiscover?: () => Promise<SshDiscovery>;
   sshAccount?: (computer: SshReach) => Promise<SshAccountTold>;
+  /** Makes SpaleStudio on that computer openable from here, unless that was turned off there. Opens nothing itself. */
+  sshStudioAllowOpen?: (computer: SshReach, name: string) => Promise<boolean>;
   terminalHostAutoStart?: (on: boolean) => Promise<{ running: boolean; opens: boolean; admin: boolean; autoStart: boolean }>;
   phoneTrustStatus?: () => Promise<PhoneTrustStatus>;
   phoneTrustSet?: (on: boolean) => Promise<PhoneTrustStatus>;

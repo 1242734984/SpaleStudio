@@ -1,7 +1,8 @@
 import type { SshTypedReach, TerminalSession } from '../../shared/types';
 import { AGENT_CMD, getAgentCli } from '../../shared/agent-clis';
 import { createCommandSession } from './create-terminal-session';
-import { expectSshLaunch, useSshLaunchStore } from './ssh-launch';
+import { expectSshLaunch, useSshLaunchStore, type SshLaunch } from './ssh-launch';
+import { watchNoTerminalThere } from './ssh-studio-closed';
 import { writeTerminal } from './terminal-input';
 import { SSH_PLAIN, continuedAgentLine, folderToReturnTo, typedSshLine, type SshComputer } from './ssh-computers';
 import { settleSshAccount, sshComputer, sshLine } from '../stores/ssh-computers-store';
@@ -114,13 +115,15 @@ export async function openSshSession(
   const level = cli && permission ? spacePermissionFor(cli.id, permission, useCliCapsStore.getState().caps[cli.id]?.permissionModes) : 'ask';
   const { flags, fresh } = remoteAgentLine(cli?.id, level);
   const continued = resume ? continuedAgentLine(fresh, cli?.continueTemplate) : null;
-  expectSshLaunch(session.id, {
+  const launch: SshLaunch = {
     computerId: computer.id, password: !!computer.password,
     command: continued ?? fresh,
     ...(continued && fresh ? { fallback: fresh } : {}),
     ...(flags && Object.keys(flags.env).length ? { env: flags.env } : {}),
     ...(cli ? { cliId: cli.id } : {}),
-  });
+  };
+  expectSshLaunch(session.id, launch);
+  watchNoTerminalThere(session.id, { ...computer, admin }, launch);
   if (cli && level !== 'ask') {
     const patch = level === 'skip' ? { autoAccept: true } : { permission: level };
     useTerminalStore.setState((s) => ({ sessions: s.sessions.map((x) => (x.id === session.id ? { ...x, ...patch } : x)) }));

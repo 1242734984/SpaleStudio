@@ -11,7 +11,9 @@ const timers = new Map(); let nextTimer = 0;
 const closed = [], writes = [];
 const nativePending = new Map();
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
+const exits = new Set();
 const native = {
+  onTerminalExit(cb) { exits.add(cb); return () => exits.delete(cb); },
   terminalClose(id) { closed.push(id); return nativePending.get(id)?.promise; },
   terminalWrite(id, data) { writes.push([id, data]); if (writes.length === 1) throw Error('synchronous write failure'); return Promise.reject(Error('async write failure')); },
 };
@@ -25,13 +27,14 @@ const modules = {
   '../lib/memory/capture': { captureMemory() {} },
   '../lib/terminal-input': { writeTerminal: (id, data) => native.terminalWrite(id, data) },
   '../lib/terminal-names': { terminalNamedLike: () => undefined },
+  '../lib/agent-screen': { forgetAgentScreen() {} },
 };
 function load(file) {
   const exports = {};
   const code = ts.transpileModule(fs.readFileSync(path.join(root, file), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   vm.runInNewContext(code, {
     exports, console: { ...console, error() {} },
-    window: { spalestudio: native, setTimeout(fn, ms) { const id = ++nextTimer; timers.set(id, { fn, ms }); return id; } },
+    queueMicrotask, window: { spalestudio: native, clearTimeout(id) { timers.delete(id); }, setTimeout(fn, ms) { const id = ++nextTimer; timers.set(id, { fn, ms }); return id; } },
     require(name) { assert(name in modules, 'Unmocked dependency ' + name); return modules[name]; },
   }, { filename: file });
   return exports;
@@ -130,6 +133,18 @@ async function main() {
     assert.equal(closed.slice(closedBefore).length, 2);
   });
   offBatch();
+
+  const leaves = { ...agent, id: 'leaves', createdAt: 41, workspaceId: 'space-a' };
+  const stays = { ...agent, id: 'stays', createdAt: 42, workspaceId: 'space-a' };
+  terminal.setState({ sessions: [leaves, stays], activeId: leaves.id });
+  const beforeExit = closed.length, writesBefore = writes.length;
+  const quick = terminal.getState().closeSessionsAndWait([leaves.id, stays.id]);
+  await flush(); for (const cb of [...exits]) cb(leaves.id, 0); await flush();
+  check('an agent that left is closed at once, without the rest of its grace', () => { assert.deepEqual(closed.slice(beforeExit), [leaves.id]); });
+  await tick(250);
+  check('and gets no second Ctrl-C; one that stayed does', () => { assert.deepEqual(writes.slice(writesBefore).map(w => w[0]).sort(), [leaves.id, stays.id, stays.id]); });
+  await tick(1200); await quick;
+  check('one that stayed is closed after the full grace, and nothing listens on', () => { assert.deepEqual(closed.slice(beforeExit), [leaves.id, stays.id]); assert.equal(exits.size, 0); });
 
   const batchGood = { ...plain, id: 'batch-good', createdAt: 5 };
   const batchFailed = { ...plain, id: 'batch-failed', createdAt: 6 };

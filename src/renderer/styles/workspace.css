@@ -183,4 +183,9 @@
 
 .app-content .dock-layout-container { transition: opacity var(--dur-quick) var(--ease-out); }
 .app-content.is-switching .dock-layout-container { opacity: 0; transition-duration: var(--dur-fast); transition-timing-function: var(--ease-in); }
+/* A workspace being closed is gone from view at once, while its programs end underneath. */
+.app-content.is-closing-space .dock-layout-container { visibility: hidden; opacity: 0; transition: none; pointer-events: none; }
+.closing-space { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; color: var(--text-muted); font-size: 13px; }
+.closing-space span { opacity: 0; animation: closing-space-said 160ms ease-out 450ms forwards; }
+@keyframes closing-space-said { to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .app-content .dock-layout-container { transition: none; } }

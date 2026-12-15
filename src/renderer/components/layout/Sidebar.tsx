@@ -4,6 +4,7 @@ import { closeWorkspaceBatch, workspaceCloseIdentity } from '../../lib/close-wor
 import { CLOSE_WORKSPACE_ROWS_EVENT, deleteSavedWorkspace, type CloseWorkspaceRowsRequest } from '../../lib/delete-workspace';
 import { flushSessionSnapshot } from '../../lib/flush-session';
 import { animateWorkspaceClose } from '../../lib/workspace-close-motion';
+import { useClosingWorkspacesStore } from '../../stores/closing-workspaces-store';
 import { swarmRowContext } from '../../lib/swarm-row-context';
 import { workspaceTerminals } from '../../stores/sidebar-rows';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -671,7 +672,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
         }
         await animateWorkspaceClose(r.key, async () => {
           if (r.entryKey && isCurrent()) await removeRow(r.key, r.entryKey, isCurrent);
-        });
+        }, { entryKey: r.entryKey, name: r.name });
       } catch (error) {
         console.warn('[swarm] workspace kept open after failed stop', error);
       }
@@ -689,7 +690,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
 
     if (!(await closeOwnedViews()) || !isCurrent()) return;
     if (r.entryKey) {
-      try { await animateWorkspaceClose(r.key, () => removeRow(r.key, r.entryKey!, isCurrent)); }
+      try { await animateWorkspaceClose(r.key, () => removeRow(r.key, r.entryKey!, isCurrent), { entryKey: r.entryKey, name: r.name }); }
       catch (error) { useToastStore.getState().addToast('error', "Could not close workspace: " + String(error)); }
     }
   }, [entryByKey, currentWorkspaceId, removeRow]);
@@ -1061,7 +1062,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
     setMenu({ x: r.left, y: r.bottom + 4, forId: key });
   }, [hideRailTip]);
 
-  const count = ordered.length;
+  const leaving = useClosingWorkspacesStore((s) => s.names);
+  const isLeaving = (r: SidebarRow) => r.entryKey !== null && r.entryKey in leaving;
+  const count = ordered.filter((r) => !isLeaving(r)).length;
   const headerMenuOpen = !!menu && menu.forId === null;
   const addTip = 'Add or manage workspaces';
 
@@ -1181,6 +1184,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
 
       <div className="sb-list" role="list">
         {count > 0 && ordered.map((r, index) => {
+            if (isLeaving(r)) return null;
             const setupId = r.entryKey ? entryByKey.get(r.entryKey)?.spaceDraftId : undefined;
             const setupStage = setupId ? spaceDrafts.find(stage => stage.draftId === setupId) : spaceStage;
             const active = workspaceVisible && r.entryKey !== null && r.entryKey === activeKey;

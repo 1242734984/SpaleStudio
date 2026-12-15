@@ -85,17 +85,21 @@ fn register_app_path() {
 /// The task that opens SpaleStudio on this desktop when another computer or spx asks over ssh. It runs as this
 /// user at the normal level, so Windows lets this user make it without asking; only the administrator task needs
 /// the prompt in Settings > SSH. It is made whenever it is missing and starting from other computers is on.
+const REGISTER_OPEN_TASK: &str = r##"
+  $cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
+  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+  $open = New-ScheduledTaskAction -Execute $cmd -Argument '/c start "" SpaleStudio.exe'
+  $mine = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+  Register-ScheduledTask -TaskPath '\SpaleStudio\' -TaskName 'Open SpaleStudio' -Action $open -Principal $mine -Settings $settings -Force | Out-Null
+"##;
+
 const OPEN_TASK_SCRIPT: &str = r##"
 param([string]$Result)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try {
-  $cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
-  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-  $open = New-ScheduledTaskAction -Execute $cmd -Argument '/c start "" SpaleStudio.exe'
   $user = if ($env:USERDOMAIN) { "$env:USERDOMAIN\$env:USERNAME" } else { $env:USERNAME }
-  $mine = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
-  Register-ScheduledTask -TaskPath '\SpaleStudio\' -TaskName 'Open SpaleStudio' -Action $open -Principal $mine -Settings $settings -Force | Out-Null
+  #REGISTER#
   'ok' | Set-Content -Encoding UTF8 -LiteralPath $Result
 } catch {
   $_.Exception.Message | Set-Content -Encoding UTF8 -LiteralPath $Result
@@ -113,7 +117,7 @@ fn ensure_open_task() {
     let dir = std::env::temp_dir().join(format!("spalestudio-open-task-{}", crate::core::new_uuid()));
     if std::fs::create_dir_all(&dir).is_err() { return; }
     let (script, result) = (dir.join("open-task.ps1"), dir.join("result.txt"));
-    if std::fs::write(&script, format!("\u{feff}{OPEN_TASK_SCRIPT}")).is_ok() {
+    if std::fs::write(&script, format!("\u{feff}{}", OPEN_TASK_SCRIPT.replace("#REGISTER#", REGISTER_OPEN_TASK))).is_ok() {
         let _ = hidden("powershell.exe").args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
             .arg(&script).arg("-Result").arg(&result).output();
         let said = std::fs::read_to_string(&result).unwrap_or_default();
@@ -121,6 +125,39 @@ fn ensure_open_task() {
         if said != "ok" { crate::logline(&format!("[terminal-host] the Open SpaleStudio task was not made: {}", if said.is_empty() { "no answer" } else { said })); }
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The same task, made on another computer over ssh: a SpaleStudio there from before 1.8.73 never made it, so it
+/// could be opened only by hand. ssh's own session has another USERDOMAIN than the desktop, so the account is
+/// read from the sign-in itself.
+const OPEN_TASK_THERE: &str = r##"
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+if (-not (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\SpaleStudio.exe')) { [Console]::Error.WriteLine('SpaleStudio has not been opened there yet.'); exit 3 }
+try {
+  $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+  #REGISTER#
+  exit 0
+} catch { [Console]::Error.WriteLine(($_.Exception.Message -replace '\s+', ' ')); exit 4 }
+"##;
+
+/// The command line that makes the task there, for whichever shell ssh opens on that computer.
+fn open_task_there_command() -> String {
+    use base64::Engine;
+    let script = OPEN_TASK_THERE.replace("#REGISTER#", REGISTER_OPEN_TASK);
+    let utf16: Vec<u8> = script.trim().encode_utf16().flat_map(u16::to_le_bytes).collect();
+    format!("powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {}", base64::engine::general_purpose::STANDARD.encode(utf16))
+}
+
+/// Lets this computer open SpaleStudio on `computer`, unless starting it from elsewhere was turned off there.
+/// Opens nothing itself: a terminal asked for there (`--attach`) starts it and waits for it.
+pub fn allow_open_there(computer: &Value, name: &str) -> Result<(), String> {
+    let settings = crate::sshremote::read_small_text(computer, "AppData/Roaming/spalestudio/terminal-host-settings.json").ok();
+    if !auto_start_in(settings.as_deref()) {
+        return Err(format!("Starting SpaleStudio from your other computers is turned off on {name}. Open it there, or turn it back on in Settings > SSH > This computer there."));
+    }
+    crate::sshremote::run_there(computer, &open_task_there_command())
+        .map_err(|why| format!("SpaleStudio could not be started on {name}: {}", if why.is_empty() { "that computer did not say why." } else { &why }))
 }
 
 #[cfg(windows)]
@@ -936,6 +973,43 @@ mod tests {
         assert!(text.contains("\r\n\"C:\\Users\\Alex Example\\AppData\\Local\\Programs\\SpaleStudio\\SpaleStudio.exe\" --attach %*\r\n"), "{text}");
         assert!(!text.contains("start "), "never through the shell's name lookup");
         assert!(attach_launcher(r"D:\100%\SpaleStudio.exe").contains(r#""D:\100%%\SpaleStudio.exe""#));
+    }
+
+    fn script_in(command: &str) -> String {
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(command.rsplit(' ').next().unwrap()).unwrap();
+        String::from_utf16(&bytes.chunks(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect::<Vec<_>>()).unwrap()
+    }
+
+    #[test]
+    fn the_open_task_made_over_ssh_is_the_one_made_here() {
+        let command = open_task_there_command();
+        assert!(command.len() < 8000, "cmd.exe, the shell ssh opens on Windows, takes 8191 characters: {}", command.len());
+        assert!(!command.contains(['"', '%', '\n']), "nothing a shell there would read");
+        let there = script_in(&command);
+        assert!(!there.contains("#REGISTER#") && there.contains(REGISTER_OPEN_TASK.trim()));
+        assert!(OPEN_TASK_SCRIPT.contains("#REGISTER#") && REGISTER_OPEN_TASK.contains(&format!("-TaskPath '{TASK_FOLDER}' -TaskName '{TASK_OPEN}'")));
+        assert!(!there.contains("Start-ScheduledTask") && !there.contains("Highest"), "it opens nothing and asks for no more rights");
+    }
+
+    /// Makes the task here under a name of its own, looks at it and removes it.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn live_the_open_task_is_made() {
+        use base64::Engine;
+        let name = format!("Open SpaleStudio test {}", std::process::id());
+        let script = script_in(&open_task_there_command()).replace("'Open SpaleStudio'", &format!("'{name}'"));
+        assert!(script.contains(&name));
+        let coded = base64::engine::general_purpose::STANDARD.encode(script.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>());
+        // As ssh runs it there: one line given to cmd.exe, with no desktop shell's USERDOMAIN.
+        let made = hidden("cmd.exe").env("USERDOMAIN", "WORKGROUP").arg("/c")
+            .arg(format!("powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {coded}")).output().unwrap();
+        let found = hidden("schtasks.exe").args(["/query", "/xml", "/tn", &format!("{TASK_FOLDER}{name}")]).output().unwrap();
+        let _ = hidden("schtasks.exe").args(["/delete", "/f", "/tn", &format!("{TASK_FOLDER}{name}")]).output();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        let xml = String::from_utf8_lossy(&found.stdout).into_owned();
+        assert!(xml.contains("SpaleStudio.exe") && xml.contains("InteractiveToken") && !xml.contains("HighestAvailable"), "{xml}");
     }
 
     #[test]

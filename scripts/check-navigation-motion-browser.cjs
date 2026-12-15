@@ -20,12 +20,15 @@ Element.prototype.animate = function(frames, options) { f.events.push({className
 f.store=create(()=>({ open:null, stage:null, _version:0, model:Model.fromJson({global:{},borders:[],layout:{type:'row',children:[{type:'tabset',children:[{type:'tab',id:'chat',name:'SpaleChat',component:'spale-chat'},{type:'tab',id:'other',name:'Existing Swarm',component:'other'}]}]}}) }));
 const { ChatSurfaceMotion } = await import('./src/renderer/components/dock/ChatSurfaceMotion.tsx');
 const { animateWorkspaceClose } = await import('./src/renderer/lib/workspace-close-motion.ts');
+const { useClosingWorkspacesStore } = await import('./src/renderer/stores/closing-workspaces-store.ts');
 function Chat(){ React.useEffect(()=>{f.mounts++;return()=>f.unmounts++;},[]); return <div className="dock-panel-frame"><div className="dock-panel-frame-header">SpaleChat</div><textarea defaultValue="Saved draft" aria-label="Draft"/></div>; }
 f.select=id=>{f.store.getState().model.doAction(Actions.selectTab(id));f.store.setState(s=>({_version:s._version+1}));};
-function App(){ f.store(s=>s._version); const [rows,setRows]=React.useState(['one','two','three']); f.reset=()=>setRows(['one','two','three']);
+function App(){ f.store(s=>s._version); const leaving=useClosingWorkspacesStore(s=>s.names); const [rows,setRows]=React.useState(['one','two','three']); f.reset=()=>setRows(['one','two','three']);
 f.closeDeferred=()=>animateWorkspaceClose('two',async()=>{f.closes++;let frames=6;const commit=()=>{if(--frames>0)requestAnimationFrame(commit);else setRows(r=>r.filter(x=>x!=='two'));};requestAnimationFrame(commit);});
+window.useClosing=()=>useClosingWorkspacesStore.getState().names;f.openRow=key=>'open-'+key;
+f.closeSlowly=()=>{f.slowResult='closing';return animateWorkspaceClose('two',()=>new Promise((resolve,reject)=>{f.slow={end:()=>{setRows(r=>r.filter(x=>x!=='two'));resolve();},fail:()=>reject(Error('refused'))};}),{entryKey:'open-two',name:'Two'}).then(()=>{f.slowResult='closed';},()=>{f.slowResult='kept';});};
 f.close=(key='two',fail=false)=>animateWorkspaceClose(key,async()=>{ f.closes++; if(fail)throw Error('refused');setRows(r=>r.filter(x=>x!==key)); });
-return <><aside className="sidebar" style={{width:240,height:600}}><nav className="sb-nav">Dashboard</nav><div className="sb-list">{rows.map(key=><div className="sb-entry" data-sidebar-workspace={key} key={key}><div className="sb-row">{key}</div>{key==='two'&&<div className="sb-sub"><button>First terminal</button><button>Second terminal</button></div>}</div>)}</div><div className="sb-chats">CHATS</div></aside><main style={{position:'absolute',left:250,right:0,top:0,height:600}}><Layout model={f.store.getState().model} factory={node=>node.getId()==="chat"?<ChatSurfaceMotion tabId="chat"><Chat/></ChatSurfaceMotion>:<div>Existing Swarm</div>}/></main></>; }
+return <><aside className="sidebar" style={{width:240,height:600}}><nav className="sb-nav">Dashboard</nav><div className="sb-list">{rows.filter(key=>!(f.openRow(key) in leaving)).map(key=><div className="sb-entry" data-sidebar-workspace={key} key={key}><div className="sb-row">{key}</div>{key==='two'&&<div className="sb-sub"><button>First terminal</button><button>Second terminal</button></div>}</div>)}</div><div className="sb-chats">CHATS</div></aside><main style={{position:'absolute',left:250,right:0,top:0,height:600}}><Layout model={f.store.getState().model} factory={node=>node.getId()==="chat"?<ChatSurfaceMotion tabId="chat"><Chat/></ChatSurfaceMotion>:<div>Existing Swarm</div>}/></main></>; }
 createRoot(document.getElementById('root')).render(<App/>);
 `;
 (async () => {
@@ -33,7 +36,7 @@ createRoot(document.getElementById('root')).render(<App/>);
   fs.writeFileSync(path.join(artifact,'index.html'),'<html data-theme="graphite"><head><link rel="stylesheet" href="/fixture.css"><style>html,body,#root{height:100%;width:100%;margin:0}body{background:#101010}textarea{margin:80px;min-height:100px}</style></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>');
   server=http.createServer((q,r)=>{const name=q.url==='/'?'index.html':q.url.slice(1);if(!['index.html','fixture.js','fixture.css'].includes(name)){r.writeHead(404).end();return;}r.setHeader('Content-Type',name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html');r.end(fs.readFileSync(path.join(artifact,name)));});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
-  const exe=[path.join(process.env.PROGRAMFILES||'C:/Program Files','Google/Chrome/Application/chrome.exe'),path.join(process.env['PROGRAMFILES(X86)']||'C:/Program Files (x86)','Microsoft/Edge/Application/msedge.exe')].find(fs.existsSync);assert.ok(exe,'installed browser');
+  const exe=[process.env.CHROME_PATH||'',path.join(process.env.PROGRAMFILES||'C:/Program Files','Google/Chrome/Application/chrome.exe'),path.join(process.env['PROGRAMFILES(X86)']||'C:/Program Files (x86)','Microsoft/Edge/Application/msedge.exe')].find(fs.existsSync);assert.ok(exe,'installed browser');
   const profile=path.join(artifact,'browser');
   browser=spawn(exe,['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{windowsHide:true,stdio:'ignore'});
   const portFile=path.join(profile,'DevToolsActivePort');for(let i=0;i<100&&!fs.existsSync(portFile);i++)await sleep(100);
@@ -70,6 +73,16 @@ createRoot(document.getElementById('root')).render(<App/>);
   test('deferred close removes the intended row without reviving it',await js("!document.querySelector('[data-sidebar-workspace=two]')"));
   await js('f.reset()');await sleep(40);await js("f.close('two',true).catch(()=>{})");
   test('refused close restores interaction and visibility',await js("!document.querySelector('[data-sidebar-workspace=two]').inert&&getComputedStyle(document.querySelector('[data-sidebar-workspace=two]')).opacity==='1'"));
+  // A workspace whose programs take longer to end than the row takes to fade (an agent has 1.2 s to leave).
+  const two="document.querySelector('[data-sidebar-workspace=two]')";
+  await js('f.reset()');await sleep(40);await js("void f.closeSlowly();0");await sleep(260);
+  test('a workspace still ending its programs is gone from the list',await js(`!${two}&&f.slowResult==='closing'`));
+  const seen=await js(`(async()=>{let back=0;for(let i=0;i<45;i++){if(${two})back++;await new Promise(r=>setTimeout(r,30));}return back;})()`);
+  test('and is not seen again however long that takes',seen===0&&await js("f.slowResult==='closing'"));
+  await js('f.slow.end()');await sleep(60);
+  test('it stays gone once they have ended, and nothing is left marked as closing',await js(`!${two}&&f.slowResult==='closed'&&!Object.keys(useClosing()).length`));
+  await js('f.reset()');await sleep(40);await js("void f.closeSlowly();0");await sleep(260);await js('f.slow.fail()');await sleep(60);
+  test('a program that does not end brings its workspace back, whole and usable',await js(`f.slowResult==='kept'&&!!${two}&&!${two}.inert&&getComputedStyle(${two}).opacity==='1'`));
   await js("(async()=>{document.documentElement.setAttribute('data-low-cpu','');f.events=[];f.store.setState({open:'skills'});await f.close('two')})()");await sleep(30);
   test('app reduced-motion skips both animations',await js('f.events.length===0'));
   await js("f.reset();document.documentElement.removeAttribute('data-low-cpu')");await cdp('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});await sleep(40);await js("(async()=>{f.events=[];f.store.setState({open:null});await f.close('two')})()");await sleep(30);

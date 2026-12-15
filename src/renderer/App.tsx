@@ -39,6 +39,7 @@ import { TopBar } from './components/layout/TopBar';
 import { useDestinationStore } from './stores/destination-store';
 import { DestinationOverlay } from './components/layout/DestinationOverlay';
 import { DockLayout } from './components/dock/DockLayout';
+import { ClosingSpace, useClosingSpaceInFront } from './components/workspace/ClosingSpace';
 import { RightPanel } from './components/right-panel/RightPanel';
 import { CommandPalette } from './components/modals/CommandPalette';
 import { AgentProfileModal } from './components/modals/AgentProfileModal';
@@ -1109,6 +1110,7 @@ const MainApp: React.FC = () => {
   const prevFilePathsRef = useRef<string[]>([]);
 
   const [dockSwitching, setDockSwitching] = useState(false);
+  const closingSpace = useClosingSpaceInFront();
   const destinationCovering = useDestinationStore((s) => s.open !== null);
   useSuppressNativeOverlay(destinationCovering);
 
@@ -2124,7 +2126,7 @@ const MainApp: React.FC = () => {
         />
         <BridgeHealthBanner />
 
-        <div className={`app-content${dockSwitching ? ' is-switching' : ''}`}>
+        <div className={`app-content${dockSwitching ? ' is-switching' : ''}${closingSpace !== null ? ' is-closing-space' : ''}`}>
           <DockLayout
             onRequestNewTerminal={() => { void openTerminal(); }}
             onRequestCreateAgent={() => window.dispatchEvent(new CustomEvent('spalestudio:configure-agents'))}
@@ -2132,6 +2134,7 @@ const MainApp: React.FC = () => {
           />
           <RightPanel />
           <SpaceLaunchScreen />
+          <ClosingSpace name={closingSpace} />
           <CliPreparationNotice />
           <WorkspaceRail />
         </div>

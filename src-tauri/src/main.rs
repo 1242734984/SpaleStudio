@@ -1828,6 +1828,7 @@ fn bridge_sync(
         "sshHostApply" => sshhost::apply(A(0), false)?,
         "sshDiscover" => sshdiscover::discover(),
         "sshAccount" => sshaccount::check(A(0))?,
+        "sshStudioAllowOpen" => { terminal_host::allow_open_there(A(0), &S(1))?; serde_json::json!(true) }
 
         "netOnline" => serde_json::json!(procs::internet_reachable()),
 

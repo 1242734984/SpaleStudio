@@ -1,10 +1,16 @@
+import { workspaceLeaves, workspaceLeft } from '../stores/closing-workspaces-store';
+
 const closing = new Set<string>();
 export function motionIsReduced(): boolean {
   return document.documentElement.hasAttribute('data-low-cpu')
     || (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
 }
 
-export async function animateWorkspaceClose(key: string, close: () => Promise<void>): Promise<void> {
+/**
+ * Closes a workspace: its row fades and is gone, the rows under it move up, and only then is `close` run. Ending the
+ * programs takes as long as it takes; the row is not seen again unless `close` left the workspace open.
+ */
+export async function animateWorkspaceClose(key: string, close: () => Promise<void>, workspace?: { entryKey: string | null; name: string }): Promise<void> {
   if (closing.has(key)) return;
   closing.add(key);
   const row = Array.from(document.querySelectorAll<HTMLElement>('[data-sidebar-workspace]'))
@@ -14,12 +20,12 @@ export async function animateWorkspaceClose(key: string, close: () => Promise<vo
   let observer: MutationObserver | undefined;
   let deadline: number | undefined;
   let succeeded = false;
-  const release = () => {
+  const settle = () => {
     observer?.disconnect();
-    if (deadline !== undefined) window.clearTimeout(deadline);
+    observer = undefined;
+    window.clearTimeout(deadline);
     if (row?.isConnected) row.inert = false;
     fade?.cancel();
-    closing.delete(key);
   };
   try {
     if (row && sidebar && !motionIsReduced() && typeof row.animate === 'function') {
@@ -33,7 +39,7 @@ export async function animateWorkspaceClose(key: string, close: () => Promise<vo
         .filter(el => el !== row).map(el => [el, el.getBoundingClientRect().top]));
       observer = new MutationObserver(() => {
         if (row.isConnected) return;
-        release();
+        settle();
         if (motionIsReduced()) return;
         const moves = Array.from(positions).filter(([el]) => el.isConnected)
           .map(([el, top]) => ({ el, dy: top - el.getBoundingClientRect().top }));
@@ -43,11 +49,15 @@ export async function animateWorkspaceClose(key: string, close: () => Promise<vo
         }
       });
       observer.observe(sidebar, { childList: true, subtree: true });
-      deadline = window.setTimeout(release, 1000);
     }
+    if (workspace?.entryKey) workspaceLeaves(workspace.entryKey, workspace.name);
     await close();
     succeeded = true;
   } finally {
-    if (!succeeded || !fade) release();
+    if (workspace?.entryKey) workspaceLeft(workspace.entryKey);
+    closing.delete(key);
+    // Closed, and its row still to be taken away by the next drawing of the sidebar: it stays faded until then.
+    if (succeeded && observer) deadline = window.setTimeout(settle, 1000);
+    else settle();
   }
 }
