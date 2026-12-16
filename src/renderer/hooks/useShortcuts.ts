@@ -9,6 +9,7 @@ import { useRightPanelStore } from '../components/right-panel/right-panel-store'
 import { requestExplorerFocus } from '../components/files/explorer-focus';
 import { TabSetNode, TabNode, Actions } from 'flexlayout-react';
 import { jumpToChatTab, stepChatTab, toggleChatTabs } from '../lib/chat-deck';
+import { toggleFullScreen } from '../lib/full-screen';
 
 interface ShortcutActions {
   onNewTerminal: () => void;
@@ -124,7 +125,7 @@ export function useShortcuts(actions: ShortcutActions): void {
 
       if (e.key === 'F11') {
         e.preventDefault();
-        window.spalestudio.toggleFullscreen();
+        void toggleFullScreen();
         return;
       }
 

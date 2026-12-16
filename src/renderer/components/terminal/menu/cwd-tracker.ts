@@ -4,7 +4,7 @@ import type { AgentLaunch } from '../../../../shared/types';
 import { terminalInstances, useTerminalStore } from '../../../stores/terminal-store';
 import { noteInnerSsh, notePromptPlace, noteRemoteSeen, observeTerminalRemotes, terminalRemote, useTerminalRemoteStore, type TerminalRemoteEntry } from '../../../stores/terminal-remote-store';
 import { isAgentCli, remoteCommand, remoteFromCommandLine, remoteFromPrompt, remoteFromTitle, shellPrompt, type RemoteSeen } from '../../../lib/terminal-remote';
-import { nameTileForRemote, notePromptSeen, noteRemoteAgent, remoteAgentEnded, sshLaunchLostSight, sshLaunchPending, sshLaunchSettled, useSshLaunchStore } from '../../../lib/ssh-launch';
+import { nameTileForRemote, notePromptSeen, noteRemoteAgent, remoteAgentEnded, sshLaunchLostSight, sshLaunchPending, sshLaunchSettled, typedHere, useSshLaunchStore } from '../../../lib/ssh-launch';
 import { writeTerminal } from '../../../lib/terminal-input';
 import { agentOfCommand, keepRemoteLaunch } from '../../../lib/agent-launch';
 import { isPasswordQuestion, parseDestination } from '../../../lib/ssh-computers';
@@ -267,6 +267,7 @@ export function trackTerminalCwd(id: string, term: Terminal): void {
   disposables.push(term.onData((data) => {
     const enter = data.indexOf('\r');
     const entry = terminalRemote(id);
+    if (!entry) typedHere(id, data);
     const remote = !!entry && term.buffer.active.type === 'normal';
     if (!remote || data === '\x03') begun = null;
     // A search of the shell's history (Ctrl-R) draws its own line over the prompt: that line is not read.

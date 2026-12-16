@@ -12,6 +12,7 @@ import { CliName } from '../agents/CliName';
 import { cliDisplayName, useCliNames } from '../../lib/cli-names';
 import { ensureStageStyles } from './workspace-stage-styles';
 import { CUSTOM_PREFIX } from '../../lib/space-edit-plan';
+import { SHELL_DIGITS_MOST, allocated as sumAllocation, oneFewer, oneMore, type ShellChange } from '../../lib/shell-count';
 
 
 const BUILT_IN_AGENTS: AgentCli[] = AGENT_CLIS;
@@ -39,15 +40,6 @@ export const newCustomId = (existing: CustomCommand[]): string => {
   return `${CUSTOM_PREFIX}${n}`;
 };
 
-
-function sumAllocation(allocation: Record<string, number>): number {
-  let total = 0;
-  for (const key in allocation) {
-    const v = allocation[key];
-    if (typeof v === 'number' && v > 0) total += v;
-  }
-  return total;
-}
 
 function distributableIds(
   customIds: string[],
@@ -100,6 +92,8 @@ function buildClear(ids: string[]): Record<string, number> {
 interface StepperProps {
   value: number;
   canIncrement: boolean;
+  /** Whether a shell has nothing in it yet: without one, one more agent opens a shell of its own. */
+  free: boolean;
   max: number;
   label: string;
   onDecrement: () => void;
@@ -108,14 +102,14 @@ interface StepperProps {
 }
 
 const Stepper: React.FC<StepperProps> = ({
-  value, canIncrement, max, label, onDecrement, onIncrement, onAll,
+  value, canIncrement, free, max, label, onDecrement, onIncrement, onAll,
 }) => (
   <span className="stg-row-ctl">
     <button
       type="button"
       className="stg-all"
       onClick={onAll}
-      disabled={!canIncrement && value === 0}
+      disabled={!canIncrement || !free}
       title={`Give ${label} every shell that is still free`}
     >
       All
@@ -136,7 +130,7 @@ const Stepper: React.FC<StepperProps> = ({
         type="button"
         onClick={onIncrement}
         disabled={!canIncrement}
-        title={canIncrement ? `One more ${label}` : 'Every shell already has something in it'}
+        title={!canIncrement ? 'Every shell already has something in it' : free ? `One more ${label}` : `One more ${label}, in a new shell`}
         aria-label={`One more ${label}`}
       >
         +
@@ -182,6 +176,8 @@ export const FillBar: React.FC<FillBarProps> = ({ terminals, allocation, onChang
 
 export interface AgentAllocatorProps {
   terminals: number;
+  /** The number of shells follows the agents: one more agent than there are shells opens one more shell. */
+  onTerminalsChange?: (count: number) => void;
   allocation: Record<string, number>;
   onChange: (next: Record<string, number>) => void;
   customCommands?: CustomCommand[];
@@ -191,6 +187,7 @@ export interface AgentAllocatorProps {
 
 export const AgentAllocator: React.FC<AgentAllocatorProps> = ({
   terminals,
+  onTerminalsChange,
   allocation,
   onChange,
   customCommands,
@@ -212,7 +209,7 @@ export const AgentAllocator: React.FC<AgentAllocatorProps> = ({
   const safeTerminals = Math.max(0, Math.floor(terminals) || 0);
   const filled = useMemo(() => sumAllocation(allocation), [allocation]);
   const isFull = filled >= safeTerminals && safeTerminals > 0;
-  const canIncrementAny = !isFull && safeTerminals > 0;
+  const canIncrementAny = safeTerminals > 0 && (!isFull || (!!onTerminalsChange && safeTerminals < SHELL_DIGITS_MOST));
 
   const customEnabled = typeof onCustomCommandsChange === 'function';
   const customRows = useMemo<CustomCommand[]>(
@@ -250,11 +247,27 @@ export const AgentAllocator: React.FC<AgentAllocatorProps> = ({
     onChange(allocationRef.current);
   };
 
+  // How many shells the person chose, while there are more than that because of agents added here. A number set
+  // anywhere else is a new choice.
+  const grown = useRef<{ chosen: number; shells: number } | null>(null);
+  if (grown.current && grown.current.shells !== safeTerminals) grown.current = null;
+  const shellsRef = useRef(safeTerminals);
+  shellsRef.current = safeTerminals;
+  const apply = (next: ShellChange) => {
+    const shells = shellsRef.current;
+    if (next.shells !== shells) {
+      grown.current = { chosen: grown.current?.chosen ?? shells, shells: next.shells };
+      shellsRef.current = next.shells;
+      onTerminalsChange?.(next.shells);
+    }
+    allocationRef.current = next.allocation;
+    onChange(next.allocation);
+  };
+
   const increment = (id: string) => {
-    const live = allocationRef.current;
-    const used = Object.values(live).reduce((a, b) => a + b, 0);
-    if (safeTerminals <= 0 || used >= safeTerminals) return;
-    setCount(id, (live[id] ?? 0) + 1);
+    const now = { shells: shellsRef.current, allocation: allocationRef.current };
+    if (now.shells <= 0 || (sumAllocation(now.allocation) >= now.shells && !onTerminalsChange)) return;
+    apply(oneMore(now, id));
   };
 
   const fillAll = (id: string) => {
@@ -263,7 +276,10 @@ export const AgentAllocator: React.FC<AgentAllocatorProps> = ({
     setCount(id, Math.max(0, safeTerminals - others));
   };
 
-  const decrement = (id: string) => setCount(id, (allocationRef.current[id] ?? 0) - 1);
+  const decrement = (id: string) => {
+    const now = { shells: shellsRef.current, allocation: allocationRef.current };
+    apply(oneFewer(now, id, onTerminalsChange ? grown.current?.chosen ?? now.shells : now.shells));
+  };
 
   const applyAction = (
     builder: (terminals: number, ids: string[]) => Record<string, number>,
@@ -327,6 +343,7 @@ export const AgentAllocator: React.FC<AgentAllocatorProps> = ({
                   value={count}
                   max={safeTerminals}
                   canIncrement={canIncrementAny}
+                  free={!isFull}
                   label={cliDisplayName(agent.id, names)}
                   onDecrement={() => decrement(agent.id)}
                   onIncrement={() => increment(agent.id)}
@@ -388,6 +405,7 @@ export const AgentAllocator: React.FC<AgentAllocatorProps> = ({
                     value={count}
                     max={safeTerminals}
                     canIncrement={canIncrementAny && !!row.command.trim()}
+                    free={!isFull}
                     label={cliDisplayName(row.id, names, row.command.trim() || `command ${i + 1}`)}
                     onDecrement={() => decrement(row.id)}
                     onIncrement={() => increment(row.id)}
@@ -439,6 +457,7 @@ export const AgentAllocator: React.FC<AgentAllocatorProps> = ({
               value={allocation[row.id] ?? 0}
               max={safeTerminals}
               canIncrement={canIncrementAny && enabled}
+              free={!isFull}
               label={label}
               onDecrement={() => decrement(row.id)}
               onIncrement={() => increment(row.id)}

@@ -108,9 +108,12 @@ const NEGATIVE = /^\s*(?:no|n|deny|reject|cancel|stop|abort|quit|esc)\b/i;
  * labels of its choices but not whether it asks for a permission: a choice that says yes beside one that says no is
  * taken for one, the way the tile marks its yes.
  */
-export function promptOf(session: Pick<RemoteSession, 'question' | 'questionDetail' | 'choices'>): AgentPrompt | null {
+export function promptOf(session: Pick<RemoteSession, 'question' | 'questionDetail' | 'choices'> & Partial<Pick<RemoteSession, 'choiceNotes'>>): AgentPrompt | null {
   if (!session.question && !session.choices.length) return null;
-  const options = session.choices.map((label, index) => ({ index: index + 1, label, keys: String(index + 1) }));
+  const options = session.choices.map((label, index) => ({
+    index: index + 1, label, keys: String(index + 1), ...(session.choiceNotes?.[index] ? { description: session.choiceNotes[index] } : {}),
+    ...(label === 'Type something else' && index === session.choices.length - 1 ? { typed: true as const } : {}),
+  }));
   const permission = session.choices.some((label) => AFFIRMATIVE.test(label)) && session.choices.some((label) => NEGATIVE.test(label));
   return { kind: permission ? 'permission' : 'choice', question: session.question ?? '', ...(session.questionDetail ? { detail: session.questionDetail } : {}), options };
 }

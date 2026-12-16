@@ -9,6 +9,8 @@ import { useTerminalStore } from '../../stores/terminal-store';
 import { validChoiceAnswer, type ChoiceAnswer, type PendingChoice } from '../../lib/swarm/choice-requests';
 import type { SwarmRecord } from '../../lib/swarm/types';
 import { useOwnerDocument } from '../../lib/owner-document';
+import { browserDevice } from '../../lib/browser-places';
+import { BrowserAnswer, useBrowserAnswers } from '../notifications/BrowserAnswer';
 
 const styles = `
 .swchoice-veil { position:fixed; inset:0; z-index:var(--z-modal,1000); display:grid; place-items:center; background:color-mix(in srgb,var(--bg-primary) 80%,transparent); }
@@ -24,10 +26,22 @@ const styles = `
 .swchoice-option { display:flex; gap:12px; width:100%; text-align:left; margin:8px 0; overflow-wrap:anywhere; }
 .swchoice-option[aria-pressed=true] { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 14%,var(--bg-primary)); }
 .swchoice-option small { display:block; color:var(--text-secondary); }
+.swchoice-browser { display:flex; flex:1; min-width:0; align-items:center; gap:12px; }
 .swchoice-card textarea { box-sizing:border-box; width:100%; min-height:74px; resize:vertical; }
 .swchoice-card pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:30vh; overflow:auto; padding:12px; background:var(--bg-primary); }
 .swchoice-actions { display:flex; flex-wrap:wrap; gap:10px; justify-content:flex-end; margin-top:20px; }
 `;
+
+const BrowserOr: React.FC<{ option: { label: string; description?: string }; browsers: ReturnType<typeof useBrowserAnswers> }> = ({ option, browsers }) =>
+  browsers && browserDevice(option)
+    ? <span className="swchoice-browser"><BrowserAnswer option={{ index: 0, keys: '', ...option }} answers={browsers} /></span>
+    : <span>{option.label}{option.description && <small>{option.description}</small>}</span>;
+
+/** Questions put aside in the window that asks them first. The agent then asks in its terminal, where the same
+ *  question is not brought up a second time. */
+const putAside = new Map<string, number>();
+const asideKey = (sessionId: string | undefined, question: string) => `${sessionId}\u0000${question.replace(/\s+/g, ' ').trim()}`;
+const PUT_ASIDE_MS = 10 * 60_000;
 
 export const SwarmChoiceDialog: React.FC<{ swarm: SwarmRecord; active: boolean }> = ({ swarm, active }) => {
   const requests = useSwarmStore((s) => s.choices);
@@ -45,6 +59,7 @@ export const SwarmChoiceDialog: React.FC<{ swarm: SwarmRecord; active: boolean }
     && swarm.agents.some((a) => a.id === r.agentId && a.sessionId === r.sessionId && a.resourceNonce === r.nonce)) : undefined;
   if (request) return <HookChoiceCard key={request.id} request={request} />;
   const notification = canAnswer ? notifications.find((n) => n.prompt?.options?.length && n.promptId && !dismissed.includes(n.promptId)
+    && now - (putAside.get(asideKey(n.sessionId, n.prompt.question)) ?? 0) > PUT_ASIDE_MS
     && sessions.some((s) => s.id === n.sessionId && s.isActive)
     && swarm.agents.some((a) => a.sessionId === n.sessionId)) : undefined;
   if (!notification) return null;
@@ -60,6 +75,7 @@ const PtyChoiceCard: React.FC<{ notification: PermissionNotification; label: str
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const prompt = notification.prompt!;
+  const browsers = useBrowserAnswers(prompt.options);
   useEffect(() => {
     const previous = ownerDocument.activeElement as HTMLElement | null;
     card.current?.focus();
@@ -70,7 +86,7 @@ const PtyChoiceCard: React.FC<{ notification: PermissionNotification; label: str
     setPending(true);
     const result = await answerPromptOption(notification, selected);
     setPending(false);
-    if (result === 'sent') dismiss();
+    if (result === 'sent') { if (prompt.options[selected].typed) showPermissionTerminal(notification); dismiss(); }
     else setError(result === 'stale' ? 'The menu changed. Open the terminal and check what is being asked.'
       : 'The answer was not confirmed. Open the terminal before the next choice.');
   };
@@ -101,7 +117,7 @@ const PtyChoiceCard: React.FC<{ notification: PermissionNotification; label: str
       {prompt.detail && <pre>{prompt.detail.split(' · ').join('\n')}</pre>}
       <fieldset><legend>{prompt.question}</legend>
         {prompt.options.map((o, i) => <button type="button" key={i} className="swchoice-option" data-option-index={i} aria-pressed={selected === i}
-          disabled={pending || !!error || !!notification.promptError} onClick={() => setSelected(i)}><span>{i + 1}</span><span>{o.label}</span></button>)}
+          disabled={pending || !!error || !!notification.promptError} onClick={() => setSelected(i)}><span>{i + 1}</span><BrowserOr option={o} browsers={browsers} /></button>)}
       </fieldset>
       {(error || notification.promptError) && <p role="alert">{error || notification.promptError}</p>}
       <div className="swchoice-actions">
@@ -132,10 +148,15 @@ const HookChoiceCard: React.FC<{ request: PendingChoice }> = ({ request }) => {
     card.current?.focus();
     return () => { if (previous?.isConnected) previous.focus(); };
   }, []);
+  const browsers = useBrowserAnswers(request.kind === 'question' ? request.questions.flatMap((q) => q.options.map((o) => ({ index: 0, keys: '', ...o }))) : undefined);
   const answer: ChoiceAnswer = request.kind === 'question' ? { action: 'answer', answers } : { action: permission ?? 'answer' };
   const send = async (response: ChoiceAnswer) => {
     if (pending) return;
     setPending(true); setError('');
+    if (response.action === 'dismiss' && request.kind === 'question') {
+      for (const q of request.questions) putAside.set(asideKey(request.sessionId, q.question), Date.now());
+      while (putAside.size > 200) putAside.delete(putAside.keys().next().value!);
+    }
     try { await swarmController.answerChoice(request.workspaceId, request.id, response); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setPending(false); }
@@ -185,7 +206,7 @@ const HookChoiceCard: React.FC<{ request: PendingChoice }> = ({ request }) => {
         <legend>{q.header ? `${q.header}: ` : ''}{q.question}{q.multiSelect ? ' (more than one may be chosen)' : ''}</legend>
         {q.options.map((o, n) => <button type="button" key={n} className="swchoice-option" disabled={pending}
           aria-pressed={answers[i].selected.includes(n)} onClick={() => choose(i, n)}>
-          <span>{n + 1}</span><span>{o.label}{o.description && <small>{o.description}</small>}</span>
+          <span>{n + 1}</span><BrowserOr option={o} browsers={browsers} />
         </button>)}
         <label>Other<textarea aria-label={`Other: ${q.question}`} value={answers[i].other} maxLength={4000} disabled={pending}
           onChange={(e) => setAnswers((old) => old.map((a, n) => n !== i ? a : { selected: q.multiSelect ? a.selected : [], other: e.target.value }))} /></label>

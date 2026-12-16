@@ -105,6 +105,7 @@
 }
 
 .terminal-header {
+  position: relative;
   height: 32px;
   background: var(--bg-terminal);
   border-bottom: 1px solid var(--terminal-header-border);
@@ -344,6 +345,21 @@
 }
 .terminal-panel.focused .terminal-path-leaf { color: var(--text-secondary); }
 
+/* Name, folder, then what the conversation is about, on one line. The title takes the room that is left. */
+.terminal-session-title {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+.terminal-panel.focused .terminal-session-title { color: var(--text-secondary); }
+.terminal-header-labels:has(.terminal-session-title) { flex: 1 1 0; }
+.terminal-header-labels:has(.terminal-session-title) .terminal-path-parent { display: none; }
+.terminal-header-labels:has(.terminal-session-title) .terminal-session-path { max-width: 150px; }
+
 .terminal-header-link {
   display: inline-flex;
   align-items: center;
@@ -395,6 +411,7 @@
 }
 @container tile-header (max-width: 460px) {
   .terminal-header-remote-device { display: none; }
+  .terminal-header-labels:has(.terminal-session-title) .terminal-session-path { display: none; }
 }
 
 .terminal-header .terminal-header-avatar {
@@ -442,6 +459,12 @@
   margin-left: auto;
   opacity: 0;
   transition: opacity var(--dur-fast) var(--ease-out);
+}
+/* Buttons nobody sees hold no room: the title has it until the tile is pointed at. */
+.terminal-panel:not(.focused, :hover, :focus-within) .terminal-header:has(.terminal-session-title) .terminal-header-actions:not(.terminal-header-actions--floating) {
+  position: absolute;
+  right: 6px;
+  pointer-events: none;
 }
 
 .terminal-header-group {
@@ -1150,10 +1173,12 @@
   font-size: 12px;
   cursor: pointer;
 }
+.tile-chat-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .tile-chat-terminal:hover { background: var(--bg-hover); }
 .tile-chat-terminal:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
 
 .tile-ask { max-width: 720px; margin: 0 auto 8px; padding: 10px 12px 11px; border: 1px solid color-mix(in srgb, var(--warning, #f5a524) 34%, var(--asg-stroke, var(--border-primary))); border-radius: 10px; background: var(--asg-composer, var(--bg-secondary)); box-shadow: 0 4px 8px #0000002e; color: var(--text-primary); font-size: 12px; animation: tile-ask-in .2s ease-out; }
+.terminal-browser-ask { position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 6; box-sizing: border-box; max-width: 640px; max-height: calc(100% - 20px); margin: 0; overflow: auto; box-shadow: var(--shadow-lg); }
 .tile-ask-head { display: flex; align-items: center; gap: 8px; min-height: 20px; }
 .tile-ask-pulse { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--warning, #f5a524); box-shadow: 0 0 0 0 color-mix(in srgb, var(--warning, #f5a524) 55%, transparent); animation: tile-ask-pulse 1.8s ease-out infinite; }
 .tile-ask-who { flex: 1; min-width: 0; color: var(--asg-secondary, var(--text-secondary)); font-size: 11.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

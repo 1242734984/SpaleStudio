@@ -88,11 +88,18 @@ export async function setSwarmPermission(key: string, value: string): Promise<vo
   catch (e) { set({ error: e instanceof Error ? e.message : 'The setting could not be saved.' }); }
   finally { set({ busy: false }); }
 }
-export async function decideSwarmPermission(request: SwarmPermissionRequest, allow: boolean, remember = false): Promise<void> {
+/** `scope`: how far a yes goes. `true` is an outside connection's "remember for this session". */
+export async function decideSwarmPermission(request: SwarmPermissionRequest, allow: boolean, scope: boolean | 'once' | 'session' | 'always' = false): Promise<void> {
   if (deciding.has(request.id) || view.busy || !view.snapshot.requests.some(r => r.id === request.id && r.status === 'pending')) return;
   deciding.add(request.id); set({ busy: true, error: '' });
   try {
-    resultOK(await window.spalestudio.swarmPermissionsDecide?.(request.id, allow, remember));
+    resultOK(await window.spalestudio.swarmPermissionsDecide?.(request.id, allow, scope));
+    // The same question, asked more than once before it was answered, is answered by the wider yes as well.
+    if (allow && request.kind === 'action' && (scope === 'session' || scope === 'always')) {
+      const same = view.snapshot.requests.filter(r => r.status === 'pending' && r.kind === 'action' && r.key === request.key
+        && (scope === 'always' || (r.from === request.from && r.archive === request.archive)));
+      for (const other of same) resultOK(await window.spalestudio.swarmPermissionsDecide?.(other.id, true, 'once'));
+    }
   } catch (e) { set({ error: e instanceof Error ? e.message : 'The decision could not be confirmed. Refresh before trying again.' }); }
   finally { deciding.delete(request.id); set({ busy: false }); }
 }

@@ -9,7 +9,7 @@ import { useEnhancedWorkspaceStore } from '../stores/enhanced-workspace-store';
 import {
   getAgentCli, permissionPatternFor, stripAnsi,
 } from '../../shared/agent-clis';
-import { pickAutoAcceptOption, pickOneTimeOption, promptForTail } from '../../shared/agent-prompt';
+import { CLAUDE_QUESTION_RE, claudeQuestion, pickAutoAcceptOption, pickOneTimeOption, promptForTail } from '../../shared/agent-prompt';
 import { heuristicTurnEnd } from '../lib/pair/readiness';
 import { raise } from '../lib/notify/centre';
 import { oneLine, spaceAskPhrase } from '../lib/notify/phrasing';
@@ -134,7 +134,8 @@ export function useAgentMonitor(): void {
 
 
 
-      if (offered[id] || permissionPatternFor(cliOf(id)).test(recentData[id] || '')) {
+      const permits = !!offered[id] || permissionPatternFor(cliOf(id)).test(recentData[id] || '');
+      if (permits || (cliOf(id) === 'claude' && CLAUDE_QUESTION_RE.test(recentData[id] || ''))) {
         const session = useTerminalStore.getState().sessions.find((s) => s.id === id);
         const name = session?.name || 'Terminal';
 
@@ -155,7 +156,9 @@ export function useAgentMonitor(): void {
 
           if (!live?.isActive) return;
           const owned = swarmAgentForSession(id);
-          const prompt = promptForTail(permissionScreen(id) ?? accumulated, cliOf(id));
+          const screen = permissionScreen(id) ?? accumulated;
+          // Other menus of Claude Code carry the same line under them: only a question of its own is meant here.
+          const prompt = permits ? promptForTail(screen, cliOf(id)) : claudeQuestion(screen);
           if (!prompt) {
             permissionWitnesses.forget(id); delete offered[id];
             useNotificationStore.getState().clearPrompts(id); return;

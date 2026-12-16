@@ -320,7 +320,7 @@ async function settingsRuntime() {
       plugin.onResolve({ filter: /.*/ }, args => {
         if (args.path === 'react' || args.path === 'react-dom' || args.path === 'lucide-react' || args.path.endsWith('.css')) return { path: args.path, namespace: 'fixture' };
         if (norm(args.importer) === norm(permissionsSection) && args.path.endsWith('/debug-log')) return { path: 'logger-setter', namespace: 'fixture' };
-        if (args.path.includes('/stores/')) return { path: args.path, namespace: 'fixture' };
+        if (args.path.includes('/stores/') || args.path.endsWith('/AllowButton')) return { path: args.path, namespace: 'fixture' };
         if (norm(args.importer) !== norm(settings)) return;
         if (args.path.endsWith('/SwarmPermissionsSection') || args.path.includes('/shared/')) return;
         return { path: args.path, namespace: 'fixture' };

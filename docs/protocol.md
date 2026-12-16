@@ -208,7 +208,8 @@ alike: the page's own methods come first.
 | `bridge.<name>` | `{ args? }` | what the call gives |
 
 The calls open to a client outside the window only read: settings, recent projects and workspaces, the terminals
-and agents as the native side sees them, command history and snippets, notes, study, the Board, Memory, the
+and agents as the native side sees them, which browser is on which computer (`bridge.ownBrowsers`,
+`bridge.browserPlaces`), command history and snippets, notes, study, the Board, Memory, the
 Android devices, the toolchains and shells found on this computer. Their `args` are at most 4 values, each a
 boolean, a number, `null` or a text of at most 200 characters with no `/`, `\`, `:` or control character in it:
 never a path, so these calls cannot reach outside what the folder rule allows. Any other call is refused with
@@ -226,6 +227,14 @@ Left to the window on purpose:
 A call added to the native side is a `bridge.` method from that moment; it is open to a client outside the window
 only once it is on the list in `remote-bridge.ts`, and `scripts/check-remote-bridge.ts` refuses a name there that
 changes something, takes a path or touches a secret.
+
+`bridge.ownBrowsers` is what a SpaleStudio tells another one of the same person:
+`{ computer, browsers: [{ device, browser, profile, tab }] }`, where `device` is the id the Claude extension goes by,
+`profile` is null unless that browser is there more than once, and `tab` is the title of the page in front, null when
+it is not known or the window is private. `bridge.browserPlaces` takes `[others]` and gives
+`{ browsers: [{ device, browser, profile, computer, here, tab }], silent: [{ computer, why: "old" | "quiet" }] }`: the
+browsers of every computer, the ones elsewhere asked for over ssh when `others` is true, which takes seconds.
+`silent` names the computers that are on and did not say.
 
 ### Basics (`remote-control.ts`)
 
@@ -298,6 +307,9 @@ A tool row in a transcript (`RemoteItem.tool`, `remote-sessions-model.ts`) may c
 cut? }`: what the call ran or wrote, as the tile's chat shows it when the row is opened (a script, a file written,
 an edit with `language: "diff"`), at most 12000 characters, `cut` when shortened. A page stays under 512 KiB of
 items: past that the newest page leaves out its oldest rows (`truncated`) and a later page its newest (`more`).
+
+A session whose agent is asking something has `choices`, the words to answer with, and `choiceNotes`, the explanation
+under each in the same order (an empty text where there is none, and an empty list when none has one).
 
 `sessions.watch` looks every second. It pushes `{kind:"session", session}` for each session whose `RemoteSession`
 changed, `{kind:"transcript", sessionId, cursor}` when a session's transcript has something new (read it with

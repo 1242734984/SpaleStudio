@@ -193,7 +193,7 @@ const WebAsk: React.FC<{ session: RemoteSession; who: string; prompt: ReturnType
       </button>
     </div>
     {notification
-      ? <PromptAnswers notification={notification} className="tile-ask-answers" onSent={onSent} />
+      ? <PromptAnswers notification={notification} className="tile-ask-answers" onSent={onSent} onTyped={onShowTerminal} />
       : <>
         <p className="tile-ask-question">{prompt?.question || `${who} is waiting for your answer.`}</p>
         <div className="tile-ask-actions"><button type="button" className="tile-ask-primary" onClick={onShowTerminal}>Answer in terminal</button></div>

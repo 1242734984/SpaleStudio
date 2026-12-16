@@ -100,6 +100,7 @@ export function terminalCompositionKey(sessions: readonly TerminalSession[]): st
     s.id, s.workspaceId, !!s.background, s.name, s.cwd, s.shell,
     s.resumeCliId ? 'agent' : s.type, s.resumeCliId || s.cliId,
     s.agentId, s.agentAvatar, s.conversationId, !!s.autoAccept, s.permission ?? '', s.historyKey, s.archiveId,
+    s.ssh ?? null, s.sshTyped ?? null,
   ]));
 }
 

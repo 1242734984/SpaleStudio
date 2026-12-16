@@ -48,6 +48,7 @@ function monitorFixture(initial = {}, hooksActive = false) {
     getAgentCli: () => ({ name: 'Codex' }), stripAnsi,
     createTurnNotificationWitness, onTerminalInput: fn => { input = fn; return () => {}; },
     permissionPatternFor: () => /PERMISSION/, promptForTail: value => /PERMISSION/.test(value) ? { kind: 'permission', question: 'Fixture approval', options: [] } : null,
+    CLAUDE_QUESTION_RE: /(?!)/, claudeQuestion: () => undefined,
     pickAutoAcceptOption: () => ({ keys: 'fixture-yes' }), heuristicTurnEnd,
     permissionWitnesses: { output: () => witness.outputs++, observe: () => { witness.observes++; return 'prompt-' + witness.observes; }, forget: () => witness.forgets++ },
     oneLine: x => x, spaceAskPhrase: () => ({ kind: 'needs-input', predicate: 'needs approval' }),

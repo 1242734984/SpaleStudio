@@ -264,6 +264,7 @@
   }
   .stg-mini i.stg-dash { background: transparent; border-style: dashed; }
   .stg-n { font-family: var(--font-mono); font-size: 13px; font-weight: 650; color: var(--text-tertiary); line-height: 1; }
+  .stg-n.is-word { font-family: inherit; font-size: 12px; font-weight: 600; }
   .stg-tile.is-on { border-color: var(--accent); background: rgba(var(--accent-rgb), 0.1); }
   .stg-tile.is-on .stg-mini i { background: var(--accent); border-color: var(--accent); }
   .stg-tile.is-on .stg-mini i.stg-dash { background: transparent; border-color: var(--accent); }

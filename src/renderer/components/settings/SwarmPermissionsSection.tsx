@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { ShieldCheck, LockKeyhole, FolderOpen, ArrowRight, X, Check, CircleHelp, Settings2, Clock3, Cpu, Workflow, ChevronRight, Terminal, Copy } from 'lucide-react';
+import { ShieldCheck, LockKeyhole, FolderOpen, ArrowRight, X, CircleHelp, Settings2, Clock3, Cpu, Workflow, ChevronRight, Terminal, Copy } from 'lucide-react';
 import catalogue from '../../../shared/swarm-permissions.json';
 import type { SwarmPermissionRequest } from '../../../shared/swarm-permission-types';
 import { useSwarmStore } from '../../stores/swarm-store';
 import { useSettingsStore } from '../../stores/settings-store';
 import { permissionView, permissionSubscribe, loadSwarmPermissions, acceptPermissionSnapshot, setSwarmPermission, decideSwarmPermission, showPermissionRequests } from '../../lib/swarm/permission-policy';
 import { setSwarmDebugEnabled } from '../../lib/swarm/debug-log';
+import { AllowButton } from '../common/AllowButton';
 import './swarm-permissions.css';
 
 const label = (key: string, value: string) => catalogue.find(d => d.key === key)?.options.find(o => o.value === value)?.label ?? value;
@@ -111,10 +112,12 @@ export function SwarmPermissionCenter() {
     <h2 id="swperm-title">{request.kind === 'external' ? 'Allow messages from this terminal?' : request.kind === 'setting' ? 'Allow this permission change?' : 'Allow this action?'}</h2>
     <p className="swperm-agent"><span className="swperm-dot" />{request.kind === 'external' ? 'External connection' : agent?.label || 'An agent CLI'}<span>is waiting for your decision</span></p>
     <RequestSummary request={request} />
-    {request.kind === 'external' && <label className="swperm-remember"><input type="checkbox" checked={remember} disabled={busy} onChange={e => setRemember(e.target.checked)} /><span><strong>Remember for this session</strong><small>{remember ? 'Save Yes or No for this connection until the agent session closes.' : 'Yes allows one message. Ask again for the next one.'}</small></span></label>}
+    {request.kind === 'external' && <label className="swperm-remember"><input type="checkbox" checked={remember} disabled={busy} onChange={e => setRemember(e.target.checked)} /><span><strong>Remember for this session</strong><small>{remember ? 'Keep this answer for this connection until the agent session closes.' : 'Allow lets one message through. The next one asks again.'}</small></span></label>}
     <div className="swperm-assurance"><LockKeyhole size={15} /><p>{request.kind === 'external' ? 'Messages with this agent only. No direct access to files, settings or API keys.' : 'Nothing changes until you approve. Other work can continue.'}</p></div>
     {error && <div className="swperm-error" role="alert">{error}<button disabled={busy} onClick={() => void loadSwarmPermissions().catch(() => {})}>Refresh</button></div>}
     <footer><button className="swperm-settings-link" disabled={busy} onClick={() => { showPermissionRequests(false); useSettingsStore.getState().openSettings('ai-agents'); setTimeout(() => document.getElementById('swarm-permissions')?.scrollIntoView({ block:'start' }),100); }}><Settings2 size={15} />Settings</button>
-      <div><button className="swperm-deny" disabled={busy} onClick={() => void decideSwarmPermission(request,false,remember)}>No</button><button className="swperm-approve" disabled={busy} onClick={() => void decideSwarmPermission(request,true,remember)}>{busy ? 'Saving...' : <><Check size={16} />Yes</>}</button></div></footer>
+      <div><button className="swperm-deny" disabled={busy} onClick={() => void decideSwarmPermission(request,false,remember)}>Don’t allow</button>
+        <AllowButton key={request.id} busy={busy} what={title(request)} scopes={request.kind === 'action' ? ['once', 'session', 'always'] : undefined}
+          onAllow={scope => void decideSwarmPermission(request, true, request.kind === 'action' ? scope : remember)} /></div></footer>
   </div></div>,document.body);
 }

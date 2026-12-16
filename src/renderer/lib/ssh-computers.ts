@@ -91,6 +91,9 @@ export function typedSshLine(reach: SshTypedReach): string | null {
     + `${reach.user ? `${reach.user}@` : ''}${reach.host}`;
 }
 
+/** A Windows path that is nothing but a path inside the quotes of PowerShell, cmd and POSIX shells alike. */
+const WINDOWS_FOLDER = /^[A-Za-z]:\\[\p{L}\p{N} _.~\\()+@,-]*$/u;
+
 /**
  * The folder a remote prompt showed, when it is one a command can go back to: a whole path (`~/proj`, `/srv/app`,
  * `C:\Users\me\proj`) with nothing a shell reads as more than a name. A prompt that shows only a folder's last
@@ -98,8 +101,9 @@ export function typedSshLine(reach: SshTypedReach): string | null {
  */
 export function folderToReturnTo(folder: string | undefined): string | null {
   const text = (folder ?? '').trim();
-  if (!text || text.length > 240 || !/^(~|\/|[A-Za-z]:\\)/.test(text) || !/^[A-Za-z0-9_.~:\\/-]+$/.test(text)) return null;
-  return text;
+  if (!text || text.length > 240) return null;
+  if (WINDOWS_FOLDER.test(text)) return text;
+  return /^(~|\/|[A-Za-z]:\\)/.test(text) && /^[A-Za-z0-9_.~:\\/-]+$/.test(text) ? text : null;
 }
 
 /** `line` run in `folder` on the far side, and not at all when that folder cannot be entered. */
@@ -108,7 +112,42 @@ export function lineInFolder(line: string, folder: string | undefined, prompt: s
   const text = prompt.trim();
   if (/^PS [A-Za-z]:\\/.test(text) || /^PS\s/.test(text)) return `Set-Location '${folder}'; if ($?) { ${line} }`;
   if (/[A-Za-z]:\\[^>]*>$/.test(text)) return `cd /d "${folder}" && (${line})`;
-  return `cd ${folder} && { ${line}; }`;
+  return `cd ${/^[A-Za-z]:\\/.test(folder) ? `'${folder}'` : folder} && { ${line}; }`;
+}
+
+/** The step into `folder` by itself, for a shell that comes back with nothing to run. Null where there is none to take. */
+export function stepInto(folder: string | undefined, prompt: string): string | null {
+  if (!folder || folder === '~') return null;
+  const text = prompt.trim();
+  if (/^PS [A-Za-z]:\\/.test(text) || /^PS\s/.test(text)) return `Set-Location '${folder}'`;
+  if (/[A-Za-z]:\\[^>]*>$/.test(text)) return `cd /d "${folder}"`;
+  return `cd ${/^[A-Za-z]:\\/.test(folder) ? `'${folder}'` : folder}`;
+}
+
+const CONVERSATION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+export const isConversationId = (id: string | undefined): id is string => !!id && CONVERSATION_ID.test(id);
+
+/**
+ * What starts an agent on another computer so that its conversation is known. Claude Code takes the id of a new
+ * conversation and goes back to one by its id: the terminal then comes back into that very conversation, not into
+ * whichever was held last in that folder. The other CLIs go on with the last one. `shared` is for a folder where
+ * another tile already goes on with the last one: this tile is given the CLI's own list to pick from.
+ */
+export function remoteAgentStart(cliId: string | undefined, fresh: string | null, options: {
+  template?: string; resume?: boolean; conversation?: string; shared?: boolean; newId?: () => string;
+} = {}): { command: string | null; fallback?: string; conversation?: string; continuing?: boolean } {
+  if (!fresh) return { command: null };
+  const starts = cliId === 'claude' && options.newId ? options.newId() : undefined;
+  const begin = (id: string | undefined) => (id ? `${fresh} --session-id ${id}` : fresh);
+  if (!options.resume) return { command: begin(starts), ...(starts ? { conversation: starts } : {}) };
+  if (cliId === 'claude' && isConversationId(options.conversation)) {
+    // It is not there when nothing was ever said in it: then it begins now, under the same id.
+    return { command: `${fresh} --resume ${options.conversation}`, fallback: begin(options.conversation), conversation: options.conversation };
+  }
+  const list = options.shared ? (cliId === 'claude' ? `${fresh} --resume` : cliId === 'codex' ? `${fresh} resume` : null) : null;
+  if (options.shared) return list ? { command: list, fallback: fresh } : { command: fresh };
+  const continued = continuedAgentLine(fresh, options.template);
+  return continued ? { command: continued, fallback: fresh, continuing: true } : { command: fresh };
 }
 
 export function computerId(name: string, taken: Iterable<string>): string {

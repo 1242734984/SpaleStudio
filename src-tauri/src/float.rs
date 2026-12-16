@@ -138,6 +138,7 @@ pub fn create(
         Ok(window) => {
             crate::dropped_files::attach(&window);
             crate::webview_recovery::attach(&window);
+            crate::full_screen::attach(&window);
             let owner=app.clone();let panel=panel_id.to_string();let window_label=label.clone();
             window.on_window_event(move|event| {
                 if let tauri::WindowEvent::CloseRequested{api,..}=event {

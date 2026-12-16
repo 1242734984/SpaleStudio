@@ -1,0 +1,48 @@
+/* Which computer the SpaleSpaces below are on: one quiet line over them, so that no row has to say it. */
+.sb-computer {
+  display: flex; align-items: center; gap: 7px; flex-shrink: 0; width: 100%; height: 22px; padding: 0 8px 0 12px;
+  background: none; border: none; border-radius: var(--radius-sm); color: var(--text-tertiary); text-align: left; font: inherit;
+}
+.sb-computer-mark { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 16px; flex: none; opacity: .85; }
+.sb-computer-mark i {
+  position: absolute; right: -1px; bottom: -2px; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--success); box-shadow: 0 0 0 1.5px var(--bg-secondary);
+}
+.sb-computer-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: var(--weight-semibold); letter-spacing: .01em; }
+.sb-computer-said { margin-left: auto; flex: none; font-size: 10.5px; color: var(--text-quaternary); font-variant-numeric: tabular-nums; }
+.sb-computer-fold { flex: none; color: var(--text-quaternary); transform: rotate(-90deg); transition: transform var(--dur-quick) var(--ease-out); }
+.sb-computer.is-open .sb-computer-fold { transform: none; }
+.sb-computer.is-other { cursor: pointer; }
+.sb-computer.is-other:hover { color: var(--text-primary); background: var(--bg-hover); }
+.sb-computer.is-other:focus-visible, .sb-elsewhere:focus-visible, .sb-computer-tile:focus-visible { outline: none; box-shadow: var(--ring); }
+
+.sb-computer-group { display: flex; flex-direction: column; gap: 2px; flex-shrink: 0; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--border-subtle, var(--border-primary)); }
+.sb-elsewhere {
+  display: flex; align-items: center; gap: 10px; flex-shrink: 0; width: 100%; height: 30px; padding: 0 8px 0 12px;
+  background: none; border: none; border-radius: var(--radius-md); color: var(--text-secondary); text-align: left; font: inherit; cursor: pointer;
+  transition: background-color var(--dur-quick) var(--ease-out), color var(--dur-quick) var(--ease-out);
+}
+.sb-elsewhere:hover { color: var(--text-primary); background: var(--bg-hover); }
+.sb-elsewhere .sb-row-icon { color: var(--text-tertiary); }
+.sb-elsewhere:hover .sb-row-icon { color: var(--text-secondary); }
+.sb-elsewhere-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; line-height: 1.2; }
+.sb-elsewhere-count { flex: none; min-width: 18px; font-size: 10.5px; text-align: center; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+
+/* The name keeps the whole width: the computer is a second, small line under it. */
+.sb-row:has(.sb-row-two) { height: 42px; }
+.sb-row-two { display: flex; flex-direction: column; justify-content: center; gap: 2px; flex: 1; min-width: 0; }
+.sb-row-two .sb-row-label { flex: none; max-width: 100%; }
+.sb-runs-on { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--info); font-size: 10.5px; line-height: 1.2; font-weight: var(--weight-medium); }
+.sb-runs-on svg { flex: none; }
+.sb-runs-on span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.sb-computer-tile {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 40px; height: 40px;
+  background: none; border: 1px dashed var(--border-strong); border-radius: var(--radius-md); color: var(--text-tertiary); cursor: pointer;
+}
+.sb-computer-tile:hover { color: var(--text-primary); background: var(--bg-hover); border-style: solid; }
+.sb-computer-count {
+  position: absolute; right: -3px; bottom: -3px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; display: grid; place-items: center;
+  background: var(--bg-tertiary); color: var(--text-secondary); font-size: 9px; font-weight: var(--weight-semibold);
+}
+@media (prefers-reduced-motion: reduce) { .sb-computer-fold, .sb-elsewhere { transition: none; } }

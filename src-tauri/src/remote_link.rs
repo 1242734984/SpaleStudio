@@ -105,19 +105,87 @@ fn own_host() -> Option<(u16, String)> {
     Some((u16::try_from(host["port"].as_u64()?).ok().filter(|port| *port > 0)?, host["token"].as_str()?.to_string()))
 }
 
+/// Where the SpaleStudio on `computer` listens there, and its token.
+fn host_there(computer: &Value) -> Result<(u16, String), String> {
+    let host: Value = serde_json::from_str(&crate::sshremote::read_small_text(computer, HOST_FILE_THERE)?)
+        .map_err(|_| "That computer's SpaleStudio did not say where it is.".to_string())?;
+    let port = host["port"].as_u64().filter(|p| *p > 0 && *p < 65536).ok_or("That computer's SpaleStudio did not say where it is.")? as u16;
+    let token = host["token"].as_str().ok_or("That computer's SpaleStudio did not say where it is.")?.to_string();
+    Ok((port, token))
+}
+
+fn knock(local: u16) -> Result<TcpStream, String> {
+    TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], local)), Duration::from_secs(5))
+        .map_err(|_| "That computer's SpaleStudio could not be reached.".to_string())
+}
+
+/// One question to the SpaleStudio on another computer. Unlike `connect` it starts nothing there, and when no link
+/// to it is open it asks over an ssh of its own, which ends with the answer, or with this program.
+pub fn ask_once(computer: &Value, name: &str, method: &str, wait: Duration) -> Result<Value, String> {
+    let link = links().lock().unwrap_or_else(|e| e.into_inner()).get(name).cloned();
+    if let Some(link) = link.filter(|link| link.alive.load(Ordering::SeqCst)) { return ask(&link, method, json!({}), wait); }
+    if let Some((local, token)) = own_host() {
+        let stream = knock(local)?;
+        return one_answer(stream.try_clone().map_err(|e| e.to_string())?, stream, &token, method, wait);
+    }
+    // Where it listens is read once and kept for as long as it answers there: it changes only when it starts again.
+    static KNOWN: OnceLock<Mutex<HashMap<String, (u16, String)>>> = OnceLock::new();
+    let known = KNOWN.get_or_init(Default::default);
+    let key = format!("{}@{}:{}", computer["user"].as_str().unwrap_or(""), computer["host"].as_str().unwrap_or(""), computer["port"]);
+    let kept = known.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
+    if let Some((port, token)) = kept {
+        match ask_through(computer, port, &token, method, wait) {
+            Err(error) if error == ENDED => { known.lock().unwrap_or_else(|e| e.into_inner()).remove(&key); }
+            answer => return answer,
+        }
+    }
+    let (port, token) = host_there(computer)?;
+    let answer = ask_through(computer, port, &token, method, wait);
+    if !matches!(&answer, Err(error) if error == ENDED) { known.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (port, token)); }
+    answer
+}
+
+const ENDED: &str = "The connection to that computer ended.";
+
+fn ask_through(computer: &Value, port: u16, token: &str, method: &str, wait: Duration) -> Result<Value, String> {
+    let mut ssh = crate::sshremote::through(computer, port)?;
+    let answer = match (ssh.stdin.take(), ssh.stdout.take()) {
+        (Some(to), Some(from)) => one_answer(to, from, token, method, wait),
+        _ => Err("That computer's SpaleStudio could not be reached.".into()),
+    };
+    let _ = ssh.kill();
+    let _ = ssh.wait();
+    answer
+}
+
+/// The answer to one question, past everything else the other side sends on its own.
+fn one_answer(mut to: impl Write, from: impl Read + Send + 'static, token: &str, method: &str, wait: Duration) -> Result<Value, String> {
+    let question = format!("{}\n{}\n", json!({ "token": token, "mode": "control" }), json!({ "id": 1, "method": method, "params": {} }));
+    to.write_all(question.as_bytes()).and_then(|()| to.flush()).map_err(|_| "That computer's SpaleStudio could not be reached.".to_string())?;
+    let (found, answer) = channel();
+    std::thread::Builder::new().name("remote-question".into()).spawn(move || {
+        for line in BufReader::new(from).lines() {
+            let Ok(line) = line else { break };
+            let Ok(message) = serde_json::from_str::<Value>(line.trim()) else { continue };
+            if message["id"] == 1 { let _ = found.send(message); break; }
+        }
+    }).map_err(|e| e.to_string())?;
+    match answer.recv_timeout(wait) {
+        Ok(message) => match message["error"].as_str() { Some(error) => Err(error.to_string()), None => Ok(message["result"].clone()) },
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err("That computer's SpaleStudio did not answer in time.".into()),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(ENDED.into()),
+    }
+}
+
 fn open(computer: &Value, name: &str) -> Result<Arc<Link>, String> {
     let (local, token) = match own_host() {
         Some(own) => own,
         None => {
-            let host: Value = serde_json::from_str(&crate::sshremote::read_small_text(computer, HOST_FILE_THERE)?)
-                .map_err(|_| "That computer's SpaleStudio did not say where it is.".to_string())?;
-            let port = host["port"].as_u64().filter(|p| *p > 0 && *p < 65536).ok_or("That computer's SpaleStudio did not say where it is.")? as u16;
-            let token = host["token"].as_str().ok_or("That computer's SpaleStudio did not say where it is.")?.to_string();
+            let (port, token) = host_there(computer)?;
             (crate::sshremote::forward(computer, &format!("{name} SpaleStudio"), port)?["localPort"].as_u64().unwrap_or(0) as u16, token)
         }
     };
-    let stream = TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], local)), Duration::from_secs(5))
-        .map_err(|_| "That computer's SpaleStudio could not be reached.".to_string())?;
+    let stream = knock(local)?;
     let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
     writer.write_all(format!("{}\n", json!({ "token": token, "mode": "control" })).as_bytes()).map_err(|e| e.to_string())?;
     let link = Arc::new(Link { writer: Arc::new(Mutex::new(writer)), pending: Arc::new(Mutex::new(HashMap::new())), next: AtomicU64::new(1), alive: Arc::new(AtomicBool::new(true)) });
@@ -209,6 +277,33 @@ mod tests {
         assert_eq!(with_grant(head, "ours").as_deref(), Some("GET /devtools/browser/ours HTTP/1.1\r\nHost: 127.0.0.1:5555\r\nUpgrade: websocket\r\n\r\n"));
         assert_eq!(with_grant("POST /devtools/browser/x HTTP/1.1\r\n\r\n", "ours"), None, "only the opening GET");
         assert_eq!(with_grant("GET /json HTTP/1.1\r\n\r\n", "ours"), None, "only the browser endpoint");
+    }
+
+    #[test]
+    fn one_question_is_answered_past_whatever_else_comes() {
+        let host = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = host.local_addr().unwrap().port();
+        let there = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for reply in [r#"{"id":1,"result":{"computer":"DESK"}}"#, r#"{"id":1,"error":"Only SpaleStudio's own window makes that call."}"#, ""] {
+                let (mut socket, _) = host.accept().unwrap();
+                let mut lines = BufReader::new(socket.try_clone().unwrap()).lines();
+                asked.push([lines.next().unwrap().unwrap(), lines.next().unwrap().unwrap()]);
+                socket.write_all(format!("{{\"browser\":{{\"conn\":4,\"open\":true}}}}\n{{\"event\":{{\"kind\":\"session\"}}}}\n{reply}\n").as_bytes()).unwrap();
+                if reply.is_empty() { std::thread::sleep(Duration::from_millis(600)); }
+            }
+            asked
+        });
+        let ask = |wait: u64| {
+            let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            one_answer(stream.try_clone().unwrap(), stream, "secret", "bridge.ownBrowsers", Duration::from_millis(wait))
+        };
+        assert_eq!(ask(5000), Ok(json!({ "computer": "DESK" })));
+        assert_eq!(ask(5000), Err("Only SpaleStudio's own window makes that call.".into()));
+        assert_eq!(ask(250), Err("That computer's SpaleStudio did not answer in time.".into()));
+        let asked = there.join().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&asked[0][0]).unwrap(), json!({ "token": "secret", "mode": "control" }));
+        assert_eq!(serde_json::from_str::<Value>(&asked[0][1]).unwrap(), json!({ "id": 1, "method": "bridge.ownBrowsers", "params": {} }));
     }
 
     #[test]

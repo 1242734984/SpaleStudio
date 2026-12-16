@@ -36,6 +36,7 @@ export const WEB_STAND_INS: Record<string, string> = {
   'src/renderer/stores/chat-store.ts': 'src/web/stand-ins/chat-store.ts',
   'src/renderer/lib/browser/open-url.ts': 'src/web/stand-ins/open-url.ts',
   'src/renderer/lib/permission-consent.ts': 'src/web/stand-ins/permission-consent.ts',
+  'src/renderer/lib/browser-places.ts': 'src/web/stand-ins/browser-places.ts',
 };
 const standInFor = (file: string): string | undefined => {
   const own = WEB_STAND_INS[normal(path.relative(__dirname, file))];

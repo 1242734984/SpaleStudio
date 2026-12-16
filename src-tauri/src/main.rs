@@ -4,6 +4,7 @@
 mod agent;
 mod i18n;
 mod channel_delivery;
+mod other_spaces;
 mod popout;
 mod accounts;
 mod agentspeed;
@@ -11,6 +12,8 @@ mod usagelimits;
 mod agentusage;
 mod leveldb;
 mod this_computer;
+mod browser_places;
+mod sshconversation;
 mod clitrust;
 mod agentbus;
 mod swarm_permissions;
@@ -118,6 +121,7 @@ mod provider_resources;
 mod resource_measurement;
 mod renderer_memory;
 mod webview_recovery;
+mod full_screen;
 mod main_viewport;
 mod managed_process;
 mod background_work;
@@ -1001,7 +1005,7 @@ fn bridge_sync(
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default()),
         "windowIsMaximized" => {
-            serde_json::json!(window.is_maximized().unwrap_or(false))
+            serde_json::json!(full_screen::fills(&window))
         }
         "windowMinimize" => {
             let _ = window.minimize();
@@ -1012,6 +1016,7 @@ fn bridge_sync(
             serde_json::json!(true)
         }
         "windowMaximize" | "windowToggleMaximize" => {
+            if full_screen::leave(&window) { return Ok(serde_json::json!(full_screen::fills(&window))); }
             let maxed = window.is_maximized().unwrap_or(false);
             let _ = if maxed { window.unmaximize() } else { window.maximize() };
             serde_json::json!(!maxed)
@@ -1436,7 +1441,7 @@ fn bridge_sync(
             result
         }
         "swarmPermissionsDecide" => {
-            let result=swarm_permissions::decide_remembered(S(0),B(1),B(2));
+            let result=swarm_permissions::decide_remembered(S(0),B(1),swarm_permissions::Scope::of(A(2)));
             if result["ok"] == true && result["action"].is_object() {
                 browser_bridge::approved(&result["action"]);
                 events.emit("agent-bus:workspace",result["action"].clone());
@@ -1829,6 +1834,10 @@ fn bridge_sync(
         "moonlightStream" => moonlight::stream(S(0), S(1))?,
         "sshHostApply" => sshhost::apply(A(0), false)?,
         "sshDiscover" => sshdiscover::discover(),
+        // The browsers the Claude extension has here, also for this person's SpaleStudio on another computer.
+        "ownBrowsers" => browser_places::own_json(),
+        "browserPlaces" => browser_places::places_json(B(0)),
+        "otherSpaces" => other_spaces::look(B(0)),
         "sshAccount" => sshaccount::check(A(0))?,
         "sshStudioAllowOpen" => { terminal_host::allow_open_there(A(0), &S(1))?; serde_json::json!(true) }
 
@@ -1838,8 +1847,7 @@ fn bridge_sync(
         "clipboardSnapshot" => clip::snapshot(&app),
 
         "toggleFullscreen" => {
-            let now = window.is_fullscreen().unwrap_or(false);
-            let _ = window.set_fullscreen(!now);
+            let now = full_screen::toggle(&window);
             let win = window.clone();
             let handle = app.clone();
             std::thread::spawn(move || {
@@ -1852,7 +1860,7 @@ fn bridge_sync(
                     }
                 }
             });
-            serde_json::json!(!now)
+            serde_json::json!(now)
         }
         "claudeIsConfigured" => claudeapi::is_configured(),
         "claudeStop" => claudeapi::stop(S(0)),
@@ -2299,6 +2307,8 @@ fn bridge_sync(
         "sshAgentClis" => sshremote::agent_clis(A(0), A(1))?,
         "sshCliDefaults" => terms.saved_ssh_cli_defaults(A(0), S(1), S(2), S(3))?,
         "terminalSshCliDefaults" => terms.ssh_cli_defaults(S(0), S(1), S(2), S(3))?,
+        "terminalSshConversations" => terms.ssh_conversations(A(1), S(0), S(2))?,
+        "terminalSshConversationRead" => terms.ssh_conversation_read(A(1), S(0), S(2), S(3), S(4))?,
         "sshFilesFetch" => sshremote::fetch(A(0), S(1), S(2))?,
         "sshFilesSendBack" => sshremote::send_back(A(0), S(1), S(2))?,
         "sshFilesUpload" => sshremote::upload(A(0), A(1), S(2))?,
@@ -2767,6 +2777,7 @@ fn main() {
         })
         .on_window_event(|window, event| {
             main_viewport::on_window_event(window, event);
+            full_screen::on_window_event(window, event);
             if matches!(event, tauri::WindowEvent::Focused(true)) {
                 renderer_memory::focused(window);
             }
@@ -2839,6 +2850,7 @@ fn main() {
             set_native_window_icon(&win);
             dropped_files::attach(&win);
             webview_recovery::attach(&win);
+            full_screen::attach(&win);
 
             if hidden { logline(if tray::serving() { "[window] started as a server, with no window" } else { "[window] started in the tray" }); }
             system::apply_login_item(tray::settings().start_on_startup);

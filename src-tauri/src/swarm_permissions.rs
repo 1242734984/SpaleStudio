@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 use std::sync::{Mutex, OnceLock};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use serde::{Serialize, Deserialize};
 
 const MAX_PENDING: usize = 32;
@@ -10,6 +10,24 @@ struct State {
     revision: u64,
     values: BTreeMap<String, String>,
     requests: Vec<Value>,
+    /// What one agent may do without being asked about again while its session lasts: its terminal, that session, and
+    /// the action. Never written down, so closing the agent or restarting the app ends it.
+    #[serde(skip)]
+    granted: BTreeSet<(String, String, String)>,
+}
+/// How far the person's yes to an action goes.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Scope { Once, Session, Always }
+impl Scope {
+    /// `true` is what a version before the choice of three said for "remember this session".
+    pub fn of(answer: &Value) -> Scope {
+        match answer.as_str() {
+            Some("always") => Scope::Always,
+            Some("session") => Scope::Session,
+            _ if answer == true => Scope::Session,
+            _ => Scope::Once,
+        }
+    }
 }
 fn path() -> std::path::PathBuf {
     #[cfg(test)]
@@ -80,6 +98,7 @@ pub fn snapshot() -> Value {
         }
     }
     if changed { let _ = persist(&s); }
+    s.granted.retain(|(from, archive, _)| crate::agentbus::generation_is_current(from, archive));
     view(&s)
 }
 fn apply(s: &mut State, key: &str, value: &str) -> Result<(), &'static str> {
@@ -162,8 +181,8 @@ pub fn gate(from: &str, archive: &str, payload: &Value) -> Result<Option<Value>,
     let key = format!("workspace.{action}");
     let mut guard = state().lock().unwrap();
     let policy = current(&guard,&key);
-    if policy == "allow" { return Ok(None); }
     if policy == "deny" { return Err("Blocked by Operator settings. Request a permission change; never edit the permission file."); }
+    if policy == "allow" || guard.granted.contains(&(from.into(), archive.into(), key.clone())) { return Ok(None); }
     let target = match action {
         "spawn" => format!("{} agent(s): {}",payload["count"].as_u64().unwrap_or(1),payload["cli"].as_str().unwrap_or("")),
         "layout" => format!("{} terminal tiles",payload["count"].as_u64().unwrap_or(1)),
@@ -196,15 +215,19 @@ pub fn external_requests_allowed() -> bool {
     current(&state().lock().unwrap(),"external.connections") != "deny"
 }
 #[cfg(test)]
-pub fn decide(id: &str, allow: bool) -> Value { decide_remembered(id,allow,false) }
-pub fn decide_remembered(id: &str, allow: bool, remember: bool) -> Value {
+pub fn decide(id: &str, allow: bool) -> Value { decide_remembered(id,allow,Scope::Once) }
+pub fn decide_remembered(id: &str, allow: bool, scope: Scope) -> Value {
     if id.starts_with("external-") {
-        let result=crate::external_agents::decide_remembered(id,allow,remember);
+        let result=crate::external_agents::decide_remembered(id,allow,scope != Scope::Once);
         return if result["ok"]==true {json!({"ok":true,"snapshot":snapshot()})} else {result};
     }
-    decide_in(&mut state().lock().unwrap(), id, allow, &crate::agentbus::generation_is_current, &persist)
+    decide_for(&mut state().lock().unwrap(), id, allow, scope, &crate::agentbus::generation_is_current, &persist)
 }
+#[cfg(test)]
 fn decide_in(guard: &mut State, id: &str, allow: bool, owns: &dyn Fn(&str,&str)->bool, save: &dyn Fn(&State)->Result<(), &'static str>) -> Value {
+    decide_for(guard, id, allow, Scope::Once, owns, save)
+}
+fn decide_for(guard: &mut State, id: &str, allow: bool, scope: Scope, owns: &dyn Fn(&str,&str)->bool, save: &dyn Fn(&State)->Result<(), &'static str>) -> Value {
     let Some(index) = guard.requests.iter().position(|r|r["id"] == id && r["status"] == "pending") else {
         return json!({"ok":false,"error":"This request has already been answered or cancelled."});
     };
@@ -231,6 +254,14 @@ fn decide_in(guard: &mut State, id: &str, allow: bool, owns: &dyn Fn(&str,&str)-
             return json!({"ok":false,"error":"This setting changed after the request. Ask the agent to request it again."});
         }
         if let Err(e) = apply(&mut next,key,r["value"].as_str().unwrap_or("")) { return json!({"ok":false,"error":e}); }
+    }
+    if allow && r["kind"] == "action" {
+        let key = r["key"].as_str().unwrap_or("").to_string();
+        match scope {
+            Scope::Once => {}
+            Scope::Session => { next.granted.insert((r["from"].as_str().unwrap_or("").into(), r["archive"].as_str().unwrap_or("").into(), key)); }
+            Scope::Always => if let Err(e) = apply(&mut next, &key, "allow") { return json!({"ok":false,"error":e}); },
+        }
     }
     if allow && r["kind"] == "storage" && !crate::core::folder_open_to_run(r["target"].as_str().unwrap_or("")) {
         return json!({"ok":false,"error":"Folder access has not been approved."});
@@ -362,6 +393,39 @@ mod tests {
         assert!(decide_in(&mut s,&id,true,&|_,_|true,&|_|Ok(()))["action"].is_null());
         let id=pending(&mut s,"codex","action","workspace.close","once",json!({"action":"close","terminalId":"target","targetArchiveId":"old"}));
         assert_eq!(decide_in(&mut s,&id,true,&|id,_|id!="target",&|_|Ok(()))["ok"],false);
+    }
+    #[test] fn a_yes_goes_as_far_as_the_person_said_and_no_further() {
+        let owns = |_: &str, _: &str| true;
+        let save = |_: &State| Ok(());
+        let browse = |s: &mut State, from: &str| pending(s, from, "action", "workspace.browser", "once", json!({"action":"browser","url":"https://example.com"}));
+        let may = |s: &State, from: &str, key: &str| current(s, key) == "allow" || s.granted.contains(&(from.into(), "generation-a".into(), key.into()));
+        let mut s = State::default();
+        let id = browse(&mut s, "claude");
+        assert_eq!(decide_for(&mut s, &id, true, Scope::Once, &owns, &save)["ok"], true);
+        assert!(!may(&s, "claude", "workspace.browser"), "once is once");
+        let id = browse(&mut s, "claude");
+        let answer = decide_for(&mut s, &id, true, Scope::Session, &owns, &save);
+        assert_eq!(answer["action"]["url"], "https://example.com", "what was asked for is done");
+        assert!(may(&s, "claude", "workspace.browser"));
+        assert!(!may(&s, "codex", "workspace.browser"), "another agent asks for itself");
+        assert!(!may(&s, "claude", "workspace.spawn"), "and for another action this one asks again");
+        assert_eq!(current(&s, "workspace.browser"), "ask", "the setting stays");
+        assert!(!serde_json::to_string(&s).unwrap().contains("granted"), "a session's yes is not written down");
+        let id = browse(&mut s, "codex");
+        assert_eq!(decide_for(&mut s, &id, false, Scope::Always, &owns, &save)["ok"], true);
+        assert!(!may(&s, "codex", "workspace.browser"), "a no allows nothing");
+        let id = browse(&mut s, "codex");
+        assert_eq!(decide_for(&mut s, &id, true, Scope::Always, &owns, &|_| Err("disk unavailable"))["ok"], false);
+        assert_eq!(current(&s, "workspace.browser"), "ask", "one that could not be saved changes nothing");
+        assert_eq!(decide_for(&mut s, &id, true, Scope::Always, &owns, &save)["ok"], true);
+        assert_eq!(current(&s, "workspace.browser"), "allow");
+        assert_eq!(current(&s, "workspace.spawn"), "ask");
+        let id = pending(&mut s, "codex", "setting", "workspace.close", "deny", Value::Null);
+        assert_eq!(decide_for(&mut s, &id, true, Scope::Always, &owns, &save)["ok"], true);
+        assert_eq!(current(&s, "workspace.close"), "deny", "a change of a setting is that change and nothing wider");
+        for (said, meant) in [(json!("always"), Scope::Always), (json!("session"), Scope::Session), (json!(true), Scope::Session), (json!(false), Scope::Once), (Value::Null, Scope::Once), (json!("forever"), Scope::Once)] {
+            assert_eq!(Scope::of(&said), meant, "{said}");
+        }
     }
     #[test] fn one_agent_cannot_fill_the_entire_operator_queue() {
         let mut s=State::default();

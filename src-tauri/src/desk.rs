@@ -96,6 +96,25 @@ pub fn installed(query: &str) -> Value {
 }
 
 #[cfg(windows)]
+const BROWSERS: &[&str] = &["chrome.exe", "brave.exe", "msedge.exe", "vivaldi.exe", "opera.exe"];
+
+/// The windows of the Chromium browsers on this desktop, the one in front first.
+#[cfg(windows)]
+pub fn browser_windows() -> Vec<crate::browser_places::Window> {
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+    let ready = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+    let found = win::windows().into_iter().filter_map(|window| {
+        let program = Path::new(&win::image_of(window.pid)?).file_name()?.to_string_lossy().into_owned();
+        BROWSERS.iter().any(|name| program.eq_ignore_ascii_case(name))
+            .then(|| crate::browser_places::Window { program, title: window.title, identity: win::identity(window.hwnd) })
+    }).collect();
+    if ready { unsafe { CoUninitialize() }; }
+    found
+}
+#[cfg(not(windows))]
+pub fn browser_windows() -> Vec<crate::browser_places::Window> { Vec::new() }
+
+#[cfg(windows)]
 mod win {
     use super::*;
     use windows::core::{BOOL, HSTRING, PWSTR};
@@ -142,6 +161,16 @@ mod win {
             read.ok()?;
             Some(String::from_utf16_lossy(&buffer[..size as usize]))
         }
+    }
+
+    /// The identity a window has in the taskbar, which a Chromium browser makes from the profile it belongs to.
+    pub fn identity(hwnd: HWND) -> Option<String> {
+        use windows::Win32::Foundation::PROPERTYKEY;
+        use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+        const ID: PROPERTYKEY = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3), pid: 5 };
+        let store: IPropertyStore = unsafe { SHGetPropertyStoreForWindow(hwnd) }.ok()?;
+        let value = unsafe { store.GetValue(&ID) }.ok()?;
+        windows::core::BSTR::try_from(&value).ok().map(|text| text.to_string()).filter(|text| !text.is_empty())
     }
 
     pub fn own_pid() -> u32 { unsafe { GetCurrentProcessId() } }

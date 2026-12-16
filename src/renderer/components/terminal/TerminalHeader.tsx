@@ -29,6 +29,7 @@ import { useNotificationStore } from '../../stores/notification-store';
 import { subscribeTileConversations, tileTurnRunning } from '../../lib/tile-conversation';
 import { terminalArchiveId } from '../../lib/terminal-io';
 import { tileAutoOn } from '../../lib/agent-mode';
+import { shownTitle, useTileTitle } from '../../lib/tile-titles';
 import type { TerminalSession } from '../../../shared/types';
 
 interface TerminalHeaderProps {
@@ -137,6 +138,7 @@ export const TerminalHeader: React.FC<TerminalHeaderProps> = ({
     && !sshComputers().some((c) => c.name === (session.name ?? '').replace(/ \d+$/, '') && c.host.toLowerCase() === (remoteEntry?.remote.host ?? '').toLowerCase())
     ? remoteHost : '';
   const remoteCli = useSshLaunchStore((s) => s.cliBySession[session.id]);
+  const title = shownTitle(useTileTitle(session));
   const mark = (
     <span className={`terminal-header-avatar${state ? ` is-${state}` : ''}`}>
       {session.type === 'agent' && (session.cliId || session.agentAvatar)
@@ -214,6 +216,7 @@ export const TerminalHeader: React.FC<TerminalHeaderProps> = ({
               <span className="terminal-path-leaf">{path.leaf}</span>
             </span>
           )}
+          {title && <span className="terminal-session-title" title={title}>{title}</span>}
         </span>
       </div>
 

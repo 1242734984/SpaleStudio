@@ -77,6 +77,8 @@ import type { HistoryMessage } from './tile-chat-items';
 import { agentWithModel, markTileHandoffSent, readTileConversation, saveTileHandoffFile, startTileHandoff, tileHandoff, tileHandoffBlock, tileHandoffWire, tileTranscript } from './tile-handoff';
 import { terminalRemote } from '../../stores/terminal-remote-store';
 import { useSshLaunchStore } from '../../lib/ssh-launch';
+import { startSshConversations } from '../../lib/ssh-conversation';
+import { askedIn, TerminalBrowserAsk } from './TileAsk';
 import { pasteOverSsh } from '../../lib/ssh-upload';
 import { cursorPlace, typedLineVerdict, type LineStart } from '../../lib/typed-secret';
 
@@ -302,7 +304,7 @@ const TerminalPanelContent: React.FC<TerminalPanelProps> = ({
   }, [guiMode]);
   const guiShown = guiMode || guiLeaving;
   const guiPorts = useRef<AgentGuiInputPorts | null>(null);
-  const asking = useNotificationStore(s => guiMode && s.notifications.some(n => n.sessionId === session.id && !!n.prompt));
+  const asking = useNotificationStore(s => guiMode && !!askedIn(s, session.id));
   const visible = panelVisible && !guiMode;
   const parkedInTabs = useRef(false);
   parkedInTabs.current = deck && guiMode;
@@ -573,6 +575,7 @@ const TerminalPanelContent: React.FC<TerminalPanelProps> = ({
     const releaseTail = followTerminalTail(term, containerRef.current);
     terminalInstances.set(session.id, term);
     startTileModeMemory();
+    startSshConversations();
     watchAgentScreen(session.id, term, { replaying: () => replayingInput.current });
     terminalSerializeAddons.set(session.id, serializeAddon);
     const searchResultsListener = searchAddon.onDidChangeResults(result => {
@@ -2578,6 +2581,7 @@ const TerminalPanelContent: React.FC<TerminalPanelProps> = ({
               onSwitchCli={isFloating || swarmAgentForSession(session.id)?.agent || (liveSession.type !== 'agent' && !(remoteCli && liveSession.ssh?.computer)) ? undefined : (choice) => { void switchCli(choice); }} />
           </React.Suspense>
         </div>}
+        {visible && !guiShown && !embedded && <TerminalBrowserAsk sessionId={session.id} who={liveSession.name || 'The agent'} />}
         {embedded && !deck && chatAvailable && panelVisible && <AgentViewSwitch chat={guiMode} onChange={setChatView} floating />}
         <div className="terminal-jump-wrap">
           <button type="button" className="terminal-jump" data-visible={jumpToLatest || undefined}

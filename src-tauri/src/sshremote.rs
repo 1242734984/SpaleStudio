@@ -49,10 +49,12 @@ impl Destination {
     /// only then is a refusal a reason to drop what was typed.
     pub(crate) fn hands_typed(&self) -> bool { !self.typed.is_empty() && self.secret().is_none() }
     /// The sftp that visits this computer; every file visit, the chat's upload included, starts here.
-    pub(crate) fn sftp(&self) -> Result<Command, String> {
+    pub(crate) fn sftp(&self) -> Result<Command, String> { self.sftp_over(false) }
+    /// `packed` for text on its way over a slow line: it arrives about three times as fast.
+    fn sftp_over(&self, packed: bool) -> Result<Command, String> {
         Ok(match &self.direct {
             Some(server) => { let mut direct = crate::sshkey::openssh("sftp"); direct.arg("-D").arg(server); direct }
-            None => { let mut over_ssh = self.command("sftp", "-P")?; over_ssh.arg(self.target()); over_ssh }
+            None => { let mut over_ssh = self.command("sftp", "-P")?; if packed { over_ssh.arg("-C"); } over_ssh.arg(self.target()); over_ssh }
         })
     }
     fn command(&self, tool: &str, port_flag: &str) -> Result<Command, String> {
@@ -149,6 +151,17 @@ pub fn forward(computer: &Value, name: &str, remote_port: u16) -> Result<Value, 
     Ok(json!({ "localPort": local }))
 }
 
+/// An ssh whose own input and output are a connection to `port` on that computer. It opens no port here, and ends
+/// when the program that holds it does.
+pub(crate) fn through(computer: &Value, port: u16) -> Result<Child, String> {
+    let destination = Destination::from(computer)?;
+    let mut command = destination.command("ssh", "-p")?;
+    command.arg("-W").arg(format!("127.0.0.1:{port}")).arg(destination.target()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(windows)]
+    { use std::os::windows::process::CommandExt; command.creation_flags(0x0800_0000); }
+    command.spawn().map_err(|_| "ssh is not on this computer. Add the OpenSSH Client in Windows optional features.".to_string())
+}
+
 pub fn forward_stop(local: u16) -> Value {
     if let Some(mut f) = forwards().lock().unwrap_or_else(|e| e.into_inner()).remove(&local) { let _ = f.child.kill(); let _ = f.child.wait(); }
     json!(true)
@@ -169,7 +182,10 @@ fn sftp(destination: &Destination, script: &str) -> Result<String, String> {
 }
 
 fn sftp_run(destination: &Destination, script: &str, limit: Duration) -> Result<(String, String), String> {
-    let mut command = destination.sftp()?;
+    sftp_with(destination.sftp()?, script, limit)
+}
+
+fn sftp_with(mut command: Command, script: &str, limit: Duration) -> Result<(String, String), String> {
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     { use std::os::windows::process::CommandExt; command.creation_flags(0x0800_0000); }
@@ -189,6 +205,11 @@ fn sftp_run(destination: &Destination, script: &str, limit: Duration) -> Result<
     if stdout.contains("Remote working directory:") || stdout.lines().any(|l| l.starts_with('-') || l.starts_with('d')) { return Ok((stdout, stderr)); }
     let why = last_said(&stderr);
     Err(if why.is_empty() { "That computer did not answer.".into() } else { why })
+}
+
+/// One visit with file commands of the app's own (`get`, `ls`): what they printed.
+pub(crate) fn visit_files(destination: &Destination, commands: &str, limit: Duration) -> Result<String, String> {
+    sftp_with(destination.sftp_over(true)?, &format!("pwd\n{commands}bye\n"), limit).map(|(out, _)| out)
 }
 
 fn quoted(path: &str) -> Result<String, String> {
@@ -651,6 +672,8 @@ mod tests {
         assert!(args.contains(&"-oBatchMode=no".to_string()), "{args:?}");
         assert!(args.windows(2).any(|pair| pair == ["-P", "2222"]) && args.last().map(String::as_str) == Some("me@lab-pc"), "{args:?}");
         assert!(handed.is_some_and(|handed| crate::sshtyped::answer_to(&handed, "me@lab-pc's password: ").as_deref() == Some("hunter2")));
+        let (args, _) = said(&lab.sftp_over(true).unwrap());
+        assert!(args.windows(2).any(|pair| pair == ["-C", "me@lab-pc"]), "{args:?}");
         let lab = lab.with_typed(Vec::new());
         assert!(!lab.hands_typed());
         assert!(said(&lab.sftp().unwrap()).0.contains(&"-oBatchMode=yes".to_string()));

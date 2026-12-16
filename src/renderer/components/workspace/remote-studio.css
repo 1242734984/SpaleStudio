@@ -15,6 +15,10 @@
 .rst-tabs button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; font-size: 12px; color: var(--text-secondary);
   border: 1px solid transparent; border-radius: 6px; background: transparent; cursor: pointer; }
 .rst-tabs button.is-on { color: var(--text-primary); background: var(--bg-secondary); border-color: var(--border-secondary); }
+.rst-space { display: flex; align-items: center; gap: 8px; margin: 0 8px 4px; padding: 5px 5px 5px 9px; border-radius: 7px; background: var(--bg-secondary); }
+.rst-space b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
+.rst-space button { flex: none; padding: 3px 7px; border: none; border-radius: 5px; background: none; color: var(--text-tertiary); font: inherit; font-size: 11px; cursor: pointer; }
+.rst-space button:hover { color: var(--text-primary); background: var(--bg-hover); }
 .rst-list { list-style: none; margin: 0; padding: 0 8px 8px; overflow: auto; flex: 1; }
 .rst-list li > button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 8px; text-align: left;
   border: 0; border-radius: 6px; background: transparent; color: var(--text-primary); cursor: pointer; }

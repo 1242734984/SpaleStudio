@@ -1,6 +1,6 @@
 import type { AgentPrompt } from '../../shared/agent-prompt';
 export const promptFingerprint = (prompt: AgentPrompt): string => JSON.stringify([
-  prompt.kind, prompt.question, prompt.detail ?? '', prompt.options.map(o => [o.label, o.keys]),
+  prompt.kind, prompt.question, prompt.detail ?? '', prompt.options.map(o => [o.label, o.keys, o.description ?? '']),
 ]);
 interface Witness { id: string; pid: number | undefined; provider: string | undefined; fingerprint: string; settled: boolean }
 export class PermissionWitnesses {

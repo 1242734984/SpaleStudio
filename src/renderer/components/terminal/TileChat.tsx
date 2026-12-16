@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { CircleAlert, MessageSquareText, SquareTerminal, X } from 'lucide-react';
+import { CircleAlert, MessageSquareText, RotateCw, SquareTerminal, X } from 'lucide-react';
 import type { TerminalSession } from '../../../shared/types';
 import type { ChatPendingSend } from '../../stores/chat-store';
 import { AGENT_CLI_BY_ID } from '../../../shared/agent-clis';
@@ -23,7 +23,9 @@ import { ThreadsPanel, ThreadsShell } from '../chat/ChatThreads';
 import { folderName, type ThreadPillKind } from '../chat/chat-threads-model';
 import { useThreadMarks } from '../../lib/chat-thread-marks';
 import { tileThreadKey, useTileThreads } from './tile-threads';
-import { noteSaid, reportedMessages, subscribeTileReports } from '../../lib/tile-reports';
+import { noteSaid, pastMessages, reportedMessages, subscribeTileReports } from '../../lib/tile-reports';
+import { useRemotePastStore } from '../../lib/remote-past';
+import { bringPast, followPast } from '../../lib/ssh-conversation';
 import { useSshLaunchStore } from '../../lib/ssh-launch';
 import { useTerminalRemoteStore } from '../../stores/terminal-remote-store';
 import { useAgentLaunch } from '../../lib/agent-launch';
@@ -73,6 +75,11 @@ export const TileChat: React.FC<TileChatProps> = ({ session, visible, asking, on
   const [refused, setRefused] = useState(() => turnedDown.has(provider));
   const reported = !!remoteEntry || !READS_HISTORY.has(provider) || refused;
   const reports = useSyncExternalStore(subscribeTileReports, () => reportedMessages(session.id, archive), () => reportedMessages(session.id, archive));
+  // What was said to an agent on another computer is brought from there (lib/ssh-conversation.ts).
+  const past = useSyncExternalStore(subscribeTileReports, () => pastMessages(session.id, archive), () => pastMessages(session.id, archive));
+  const pastState = useRemotePastStore((state) => state.byId[session.id]);
+  const followed = visible && remoteCli === 'claude';
+  useEffect(() => (followed ? followPast(session.id) : undefined), [followed, session.id]);
   const [loaded, setLoaded] = useState(false);
   const [readError, setReadError] = useState('');
   const [running, setRunning] = useState(false);
@@ -214,9 +221,11 @@ export const TileChat: React.FC<TileChatProps> = ({ session, visible, asking, on
   const handoff = useTileHandoff(session.id);
   const said = useMemo<HistoryMessage[]>(() => {
     if (!reported) return messages;
-    const cut = handoff?.splitAfter ? reports.findIndex(message => message.id === handoff.splitAfter) : -1;
-    return reports.slice(cut + 1).map((message) => ({ id: message.id, role: message.role, text: message.text }));
-  }, [reported, reports, messages, handoff?.splitAfter]);
+    const all: readonly HistoryMessage[] = past ?? reports;
+    const cut = handoff?.splitAfter ? all.findIndex(message => message.id === handoff.splitAfter) : -1;
+    const shown = all.slice(cut + 1);
+    return past ? shown : shown.map((message) => ({ id: message.id, role: message.role, text: message.text }));
+  }, [reported, reports, past, messages, handoff?.splitAfter]);
   const items = useMemo(() => tileChatItems(said, session.cwd, {
     agent: providerName, ...(handoff ? { earlier: { from: handoff.from, to: handoff.to, messages: handoff.earlier } } : {}),
   }), [said, session.cwd, providerName, handoff]);
@@ -308,11 +317,17 @@ export const TileChat: React.FC<TileChatProps> = ({ session, visible, asking, on
           {empty
             ? <div className="tile-chat-empty">
               <MessageSquareText size={22} aria-hidden="true" />
-              <h2>Talk to {who}</h2>
-              <p>{remoteName
+              <h2>{pastState?.state === 'loading' ? 'Loading the conversation…' : `Talk to ${who}`}</h2>
+              <p>{pastState?.state === 'loading' ? `Bringing it from ${remoteName || 'the other computer'}. A long one over a slow connection can take a minute.`
+                : pastState?.state === 'failed' ? `The conversation could not be brought from ${remoteName || 'the other computer'}. What you send here and its final answers still show.`
+                : pastState ? `The same agent as in the terminal, on ${remoteName || 'the other computer'}.`
+                : remoteName
                 ? `${providerName} runs on ${remoteName}, so its conversation stays on that computer. This shows what you send here and its final answers; everything else is in its terminal.`
                 : `${providerName} does not share its conversation with SpaleStudio, so this shows what you send here and its final answers. Everything else is in its terminal.`}</p>
-              <button type="button" className="tile-chat-terminal" onClick={onShowTerminal}><SquareTerminal size={13} aria-hidden="true" /> Show terminal</button>
+              <div className="tile-chat-acts">
+                {pastState?.state === 'failed' && <button type="button" className="tile-chat-terminal" onClick={() => void bringPast(session.id)}><RotateCw size={13} aria-hidden="true" /> Try again</button>}
+                <button type="button" className="tile-chat-terminal" onClick={onShowTerminal}><SquareTerminal size={13} aria-hidden="true" /> Show terminal</button>
+              </div>
             </div>
             : <ChatTranscript items={items} status={status} onApprove={() => {}} bottomInset={12} />}
           <div className="chat-thread-layout__composer">

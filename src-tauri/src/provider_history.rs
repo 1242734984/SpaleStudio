@@ -965,6 +965,10 @@ impl Skim {
 pub fn read(input: &Value) -> Result<Value> {
     read_with(&Homes::real()?, input)
 }
+/// A Claude Code conversation kept in another folder than the CLI's own: a copy of one from another computer.
+pub(crate) fn read_claude_in(projects: PathBuf, input: &Value) -> Result<Value> {
+    read_with(&Homes { claude: projects, codex: PathBuf::new(), opencode: PathBuf::new() }, input)
+}
 fn read_with(homes: &Homes, input: &Value) -> Result<Value> {
     let provider = provider(input)?;
     let id = input["id"]

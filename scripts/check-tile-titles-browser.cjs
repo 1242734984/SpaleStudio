@@ -1,6 +1,6 @@
 const fixtureHtml = String.raw `<!doctype html><html data-theme="graphite"><head><meta charset="utf-8"><title>Tile titles</title><style>html,body{margin:0}body{background:var(--bg-base,#0a0a0a);padding:16px}#root{display:block}</style></head><body><main id="root"></main><script type="module">
 import React from 'react';import {createRoot} from 'react-dom/client';
-import '/styles/tokens.css';import '/styles/themes.css';import '/styles/global.css';import '/styles/components.css';
+import '/styles/tokens.css';import '/styles/themes.css';import '/styles/global.css';import '/styles/components.css';import '/styles/terminal.css';
 import logoClaude from '/assets/cli/agent-claude.png';
 const f=window.__fixture={calls:[],unexpected:[],hooks:new Set(),bindings:{},folders:{},byId:{},said:{},names:{},refuse:{},rows:[],width:232,namer:{calls:[],busy:0,most:0,missing:false}};
 // A title written on an earlier day: kept on this computer, so it is there before anything is read.
@@ -33,8 +33,9 @@ f.hook=(agentId,event)=>{for(const cb of [...f.hooks])cb({agentId,event});return
 const titles=await import('/lib/tile-titles.ts');
 // The same rules on a shorter clock.
 Object.assign(titles.TITLE_TIMING,{retry:[0,150,300,450,600],again:500,folder:250,write:150,wait:[250,400]});
-f.shownTitle=titles.shownTitle;f.openingExchange=titles.openingExchange;
+f.shownTitle=titles.shownTitle;f.sidebarTitle=titles.sidebarTitle;f.openingExchange=titles.openingExchange;
 const {ConversationName}=await import('/components/layout/ConversationName.tsx');
+const {TerminalHeader}=await import('/components/terminal/TerminalHeader.tsx');
 const e=React.createElement;
 f.session=(id,cliId,archiveId,name,type='agent',cwd='D:/work')=>({id,type,name,cwd,shell:'pwsh.exe',createdAt:1,isActive:true,...(cliId?{cliId}:{}),archiveId});
 f.say=(key,...lines)=>{f.said[key]=[...(f.said[key]||[]),...lines.map((line,at)=>({id:key+'-'+((f.said[key]||[]).length+at),role:line[0],text:line[1]}))];return true;};
@@ -49,6 +50,19 @@ function List(){const [,tick]=React.useState(0);f.redraw=()=>tick(n=>n+1);
      e(ConversationName,{session:r.session})),
     e('button',{className:'sb-sub-close',tabIndex:-1,'aria-label':'Close'},'×')))));}
 createRoot(document.getElementById('root')).render(e(List));
+// The header of a terminal tile, in tiles of the widths a grid gives it.
+f.heads=[];
+const nothing=()=>{};
+function Heads(){const [,tick]=React.useState(0);f.redrawHeads=()=>tick(n=>n+1);
+ return e('div',{style:{display:'grid',gap:10,justifyItems:'start',marginTop:24}},f.heads.map(h=>e('div',{key:h.key,'data-head':h.key,className:'terminal-panel'+(h.focused?' focused':''),style:{width:h.width,height:74,position:'relative'}},
+  e(TerminalHeader,{session:h.session,isFocused:!!h.focused,isFullscreen:false,onClose:nothing,onMinimize:nothing,onToggleFullscreen:nothing,onSearchToggle:nothing,onToggleAutoAccept:nothing,onChatViewChange:nothing,onDetach:nothing,onStartRename:nothing}))));}
+const below=document.createElement('div');below.id='heads';document.body.append(below);createRoot(below).render(e(Heads));
+f.setHeads=heads=>{f.heads=heads;f.redrawHeads();return true;};
+f.head=key=>{const h=document.querySelector('[data-head="'+key+'"]'),q=c=>h.querySelector(c),box=n=>n&&getComputedStyle(n).display!=='none'?n.getBoundingClientRect():null;
+ const name=box(q('.terminal-session-name')),folder=box(q('.terminal-session-path')),title=box(q('.terminal-session-title')),buttons=q('.terminal-header-actions').getBoundingClientRect(),all=q('.terminal-header').getBoundingClientRect();
+ const t=q('.terminal-session-title');
+ return{height:Math.round(all.height),folder:folder?q('.terminal-session-path').innerText:null,title:t?.textContent??null,tip:t?.getAttribute('title')??null,cut:!!t&&t.scrollWidth>t.clientWidth,width:title?Math.round(title.width):0,
+  order:!!name&&(!title||(folder?name.right<=folder.left&&folder.right<=title.left:name.right<=title.left)),oneLine:!title||(title.top>=all.top&&title.bottom<=all.bottom),clear:!title||title.right<=all.right+0.5&&(!h.classList.contains('focused')||title.right<=buttons.left+0.5)};};
 f.set=rows=>{f.rows=rows;f.redraw();return true;};
 f.add=(...rows)=>f.set([...f.rows,...rows]);
 f.resize=width=>{f.width=width;f.redraw();return true;};
@@ -62,7 +76,7 @@ f.kept=()=>Object.fromEntries(JSON.parse(localStorage.getItem('spale.tile-titles
 f.shape=id=>{const r=row(id),item=r.querySelector('.sb-sub-item'),label=r.querySelector('.sb-sub-label'),title=r.querySelector('.sb-sub-title');
  const ib=item.getBoundingClientRect(),lb=label.getBoundingClientRect(),tb=title?.getBoundingClientRect();
  return{height:Math.round(ib.height),nameWhole:label.scrollWidth<=label.clientWidth,nameWidth:Math.round(lb.width),
-  ...(title?{titleRight:tb.left>=lb.right-0.5,titleInside:tb.top>=ib.top&&tb.bottom<=ib.bottom&&tb.right<=ib.right+0.5,titleWidth:Math.round(tb.width),titleCut:title.scrollWidth>title.clientWidth,size:getComputedStyle(title).fontSize,nameSize:getComputedStyle(label).fontSize,tip:title.getAttribute('title')}:{})};};
+  ...(title?{titleRight:tb.left>=lb.right-0.5,titleInside:tb.top>=ib.top&&tb.bottom<=ib.bottom&&tb.right<=ib.right+0.5,titleWidth:Math.round(tb.width),titleCut:/…/.test(title.textContent)||getComputedStyle(title).textOverflow==='ellipsis'||[...title.getClientRects()].some(b=>b.right>ib.right+0.5),lines:title.getClientRects().length,size:getComputedStyle(title).fontSize,nameSize:getComputedStyle(label).fontSize,tip:title.getAttribute('title')}:{})};};
 // Contrast of an element's ink against the ground really under it: every ancestor's fill, laid over the one beneath.
 const rgba=value=>{let m=value.match(/^rgba?\(([^)]+)\)$/);if(m){const p=m[1].split(/[\s,\/]+/).filter(Boolean).map(Number);return[p[0],p[1],p[2],p[3]??1];}
  m=value.match(/^color\(srgb ([^)]+)\)$/);if(m){const p=m[1].split(/[\s\/]+/).filter(Boolean).map(Number);return[p[0]*255,p[1]*255,p[2]*255,p[3]??1];}return[0,0,0,0];};
@@ -124,7 +138,7 @@ async function check(name, expression) {
   console.log('FAIL ' + name + ' [' + JSON.stringify(value) + ']');
 }
 const hook = (agentId, event) => client.evaluate('__fixture.hook(' + JSON.stringify(agentId) + ',' + JSON.stringify(event) + ')');
-const says = (id, title) => `__fixture.title(${JSON.stringify(id)})===${JSON.stringify(title)}`;
+const says = (id, title) => `__fixture.title(${JSON.stringify(id)})===__fixture.sidebarTitle(${JSON.stringify(title)})`;
 const session = (id, cli, archive, name, type = 'agent') => `__fixture.session(${JSON.stringify(id)},${JSON.stringify(cli)},${JSON.stringify(archive)},${JSON.stringify(name)},${JSON.stringify(type)})`;
 const report = (tile, cli, archive, id, name, more = {}) => hook(tile + '.g1', { hook_event_name: name, session_id: id, cli, agent: cli, spale_archive_id: archive, ...more });
 const FIRST_A = 'make the tile header switch two buttons only, terminal and chat, and a double press should move every agent in the space at once';
@@ -294,13 +308,13 @@ async function main() {
   await client.evaluate(`__fixture.folders['claude|D:/work'].unshift({id:'conv-a3',title:${JSON.stringify(FIRST_A)}});__fixture.say('claude|conv-a3',['user',${JSON.stringify(FIRST_A)}]);delete __fixture.names[${JSON.stringify(FIRST_A)}];true`);
   await report('a', 'claude', 'arch-a', 'conv-a3', 'SessionStart', { source: 'clear' });
   await settle(says('a', FIRST_A));
-  await check('A long first message is still one row: the name whole, the title to its right inside the row, cut, and whole in its tooltip',
-    `(()=>{const s=__fixture.shape('a');return (s.height===28&&s.nameWhole&&s.titleRight&&s.titleInside&&s.titleCut&&s.titleWidth>=90&&s.tip===${JSON.stringify(FIRST_A)})||s})()`);
+  await check('A long first message goes on under the name, ends at a word with no dots, and is whole in its tooltip',
+    `(()=>{const s=__fixture.shape('a');return (s.height===43&&s.lines===2&&s.nameWhole&&s.titleInside&&!s.titleCut&&s.tip===${JSON.stringify(FIRST_A)}&&__fixture.title('a')==='make the tile header switch two buttons only')||[s,__fixture.title('a')]})()`);
   await client.evaluate(`__fixture.bindings['arch-n']={terminal:'n',provider:'claude',native:'conv-b'};
     __fixture.add({session:${session('n', 'claude', 'arch-n', 'An agent somebody gave a very long name to')}})`);
   await settle(`__fixture.title('n')!==null`);
-  await check('A long name gives way before the title disappears: both are on the line',
-    `(()=>{const s=__fixture.shape('n');return (s.height===28&&s.titleRight&&s.titleInside&&s.titleWidth>=40&&s.nameWidth>=60)||s})()`);
+  await check('A long name leaves the title its place: it goes on under the name, whole',
+    `(()=>{const s=__fixture.shape('n');return (s.height<=58&&s.nameWhole&&s.titleInside&&!s.titleCut)||s})()`);
   await client.evaluate(`__fixture.set(__fixture.rows.filter(r=>r.session.id!=='n'))`);
   for (const theme of ['graphite', 'void', 'light']) {
     await client.evaluate('document.documentElement.dataset.theme=' + JSON.stringify(theme) + ';true');
@@ -310,8 +324,29 @@ async function main() {
   }
   await client.evaluate('document.documentElement.dataset.theme="graphite";__fixture.resize(900)');
   await delay(150);
-  await check('In a wide sidebar the long first message is whole too', `(()=>{const s=__fixture.shape('a');return (s.height===28&&!s.titleCut&&s.nameWhole)||s})()`);
+  await check('In a wide sidebar it is on one line again', `(()=>{const s=__fixture.shape('a');return (s.height===28&&!s.titleCut&&s.nameWhole)||s})()`);
   await client.evaluate('__fixture.resize(232)');
+
+  const head = (key, id, name, width, focused) => `{key:${JSON.stringify(key)},width:${width},focused:${!!focused},session:{...${session(id, 'claude', 'arch-' + id, name)},cwd:'C:/work/projects/Harbour'}}`;
+  await client.evaluate(`__fixture.setHeads([${head('wide', 'b', 'Rey', 560, true)},${head('bare', 'a', 'Knox', 560)},${head('held', 'a', 'Knox', 560, true)},${head('thin', 'b', 'Gus', 380)},
+    {key:'plain',width:560,focused:false,session:${session('s', '', 'arch-s', 'Terminal 2', 'terminal')}}])`);
+  await settle(`__fixture.head('wide').title!==null&&__fixture.head('bare').title!==null`);
+  await check('A terminal tile says its name, its folder and then what its conversation is about, on one line',
+    `(()=>{const h=__fixture.head('wide');return (h.title==='Terminal tail review'&&h.folder==='/Harbour'&&h.order&&h.oneLine&&h.clear&&!h.cut&&h.height===32)||h})()`);
+  await check('A long title is cut at the end of the line, and whole in its tooltip',
+    `(()=>{const h=__fixture.head('held');return (h.cut&&h.tip===${JSON.stringify(FIRST_A)}&&h.order&&h.oneLine&&h.clear&&h.width>=90)||h})()`);
+  await check('A tile nobody points at gives the title the room its hidden buttons held',
+    `(()=>{const a=__fixture.head('bare'),b=__fixture.head('held');return (a.width>b.width+100&&a.clear&&a.oneLine)||[a,b]})()`);
+  await check('In a small tile the folder gives way to the title', `(()=>{const h=__fixture.head('thin');return (h.folder===null&&h.title==='Terminal tail review'&&!h.cut&&h.order&&h.clear)||h})()`);
+  await check('A plain terminal keeps its name and its folder, with nothing after them', `(()=>{const h=__fixture.head('plain');return (h.title===null&&/work$/.test(h.folder))||h})()`);
+  for (const theme of ['graphite', 'light']) {
+    await client.evaluate('document.documentElement.dataset.theme=' + JSON.stringify(theme) + ';true');
+    await delay(200);
+    const box = await client.evaluate(`(()=>{const h=document.querySelector('#heads');h.style.cssText='position:fixed;inset:0 auto auto 0;z-index:9;padding:0 16px 12px;background:var(--bg-primary)';const b=h.getBoundingClientRect();return{x:0,y:0,width:b.width,height:b.height}})()`);
+    const shot = await client.call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { ...box, scale: 2 } });
+    fs.writeFileSync(path.join(artifact, 'headers-' + theme + '.png'), Buffer.from(shot.data, 'base64'));
+    await client.evaluate(`document.querySelector('#heads').style.cssText='';true`);
+  }
 
   const weak = [];
   for (const theme of themes) {
@@ -320,6 +355,8 @@ async function main() {
     const focused = await client.evaluate(`__fixture.inks('a')`);
     const bare = await client.evaluate(`__fixture.inks('b')`);
     results.contrast[theme] = { focusedTitle: focused.title, focusedName: focused.name, bareTitle: bare.title, bareName: bare.name };
+    const onHead = await client.evaluate(`[__fixture.contrast(document.querySelector('[data-head="bare"] .terminal-session-title')),__fixture.contrast(document.querySelector('[data-head="bare"] .terminal-path-leaf'))]`);
+    if (onHead[0] < Math.min(4.5, onHead[1]) - 0.01) weak.push(theme + ': header title ' + onHead[0] + ' under its folder ' + onHead[1]);
     const floor = Math.min(4.5, bare.name);
     if (bare.title < floor - 0.01) weak.push(theme + ': bare title ' + bare.title + ' under ' + floor);
     if (focused.title < floor - 0.01) weak.push(theme + ': focused title ' + focused.title + ' under ' + floor);
@@ -330,7 +367,7 @@ async function main() {
     JSON.stringify(weak.length ? weak : true));
 
   await check('A name is only ever read or written here: nothing was started, resumed or sent to a CLI',
-    `__fixture.unexpected.length===0||__fixture.unexpected`);
+    `(()=>{const acts=__fixture.unexpected.filter(name=>!/^on[A-Z]|^resourceSnapshot$/.test(name));return acts.length===0||acts})()`);
   const source = file => fs.readFileSync(path.join(repo, file), 'utf8');
   assert.match(source('src/renderer/components/layout/Sidebar.tsx'), /<span className="sb-sub-label">\{it\.label\}<\/span>[\s\S]{0,300}\{it\.closes\?\.what === 'terminal' && <ConversationName session=\{sessionById\(it\.closes\.sessionId\)\} \/>\}/, 'The sidebar says the conversation on a terminal line, after its name');
   assert.match(source('src-tauri/src/main.rs'), /"nameConversation" => \{[\s\S]{0,300}std::thread::spawn\(move \|\| \{[\s\S]{0,200}ai::name_conversation\(&payload\)/, 'The shell writes a title off the bridge thread');

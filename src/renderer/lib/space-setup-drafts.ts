@@ -1,5 +1,6 @@
 import { clearDraft, loadDraft, saveDraft, SPACE_WIZARD_DRAFT_KEY } from './wizard-drafts';
 import type { SpaceSetupStage } from '../stores/space-stage-store';
+import { SHELL_DIGITS_MOST } from './shell-count';
 
 export type SpaceWizardStep = 'start' | 'open' | 'layout' | 'agents';
 export interface SpaceWizardDraft {
@@ -19,9 +20,9 @@ function validDraft(value:unknown):value is SpaceWizardDraft {
   if (!value || typeof value!=='object') return false;
   const d=value as SpaceWizardDraft;
   return ['start','open','layout','agents'].includes(d.step)&&typeof d.folder==='string'&&typeof d.name==='string'
-    &&Number.isInteger(d.layout)&&d.layout>=1&&d.layout<=24&&typeof d.withStart==='boolean'
+    &&Number.isInteger(d.layout)&&d.layout>=1&&d.layout<=SHELL_DIGITS_MOST&&typeof d.withStart==='boolean'
     &&!!d.allocation&&typeof d.allocation==='object'&&!Array.isArray(d.allocation)
-    &&Object.values(d.allocation).every(n=>Number.isInteger(n)&&n>=0&&n<=24)
+    &&Object.values(d.allocation).every(n=>Number.isInteger(n)&&n>=0&&n<=SHELL_DIGITS_MOST)
     &&Array.isArray(d.customCommands)&&d.customCommands.every(c=>c&&typeof c.id==='string'&&typeof c.command==='string')
     &&typeof d.isSwarm==='boolean'&&typeof d.swarmGoal==='string'
     &&(d.skipPermissions===undefined||typeof d.skipPermissions==='boolean')

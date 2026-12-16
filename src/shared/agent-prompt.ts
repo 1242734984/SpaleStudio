@@ -9,6 +9,10 @@ export interface AgentPromptOption {
   index: number;
   keys: string;
   label: string;
+  /** What the CLI writes under the option. */
+  description?: string;
+  /** Picking this one asks for words, which are typed in the terminal. */
+  typed?: true;
 }
 
 export interface AgentPrompt {
@@ -309,6 +313,70 @@ function codexReturnedToInput(text: string): boolean {
   return false;
 }
 
+const CLAUDE_RULE_RE = /^─{10,}\s*$/;
+const CLAUDE_FOOTER_RE = /^\s*(?:↑\/↓ to navigate\b.*)?\besc to cancel\s*$/;
+/** What Claude Code writes under a question of its own, which is when the screen is worth reading for one. */
+export const CLAUDE_QUESTION_RE = /(?:↑\/↓ to navigate|enter to select|space to toggle)|^\s*esc to cancel\s*$/m;
+const cells = (text: string): number => [...text].reduce((sum, ch) => sum + (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]|[\u{1f300}-\u{1faff}]/u.test(ch) ? 2 : 1), 0);
+
+/**
+ * A question Claude Code asks the person itself (its AskUserQuestion), read from its screen: the question, and each
+ * answer with what is written under it. `undefined` when no such question is on the screen, null when one is that
+ * cannot be answered with one key (several answers to tick, or words being typed).
+ *
+ * An answer's own text may wrap, and what is written under it starts on a new line at the same column. The two are
+ * told apart by the room that was left: a line that wraps is one whose next word no longer fitted.
+ */
+export function claudeQuestion(tail: string): AgentPrompt | null | undefined {
+  const lines = tail.split(/\r?\n/).map((line) => line.replace(/\s+$/, ''));
+  while (lines.length && !lines[lines.length - 1]) lines.pop();
+  const foot = lines.length - 1;
+  if (foot < 4 || !CLAUDE_FOOTER_RE.test(lines[foot])) return undefined;
+  let rule = foot - 1;
+  while (rule >= 0 && !CLAUDE_RULE_RE.test(lines[rule])) rule--;
+  if (rule < 0 || !/^\s{1,3}Ask(?:\s+·\s|\s{2,})/.test(lines[rule + 1] ?? '')) return undefined;
+  const reviewing = /\sSubmit$/.test(lines[rule + 1]);
+  if (/space to toggle|enter to submit/.test(lines[foot])) return null;
+  const width = cells(lines[rule]) - 2;
+
+  const body = lines.slice(rule + 2, foot);
+  const optionAt = (line: string) => /^\s{2}(❯|\s)\s(\d)\. (.*)$/.exec(line);
+  const first = body.findIndex((line) => optionAt(line));
+  if (first < 0) return null;
+  const asked = body.slice(0, first).map((line) => line.replace(/^\s*(?:│\s?)?/, '').trim()).filter(Boolean);
+
+  const options: AgentPromptOption[] = [];
+  let carets = 0;
+  let wraps = false;
+  let before = '';
+  for (const line of body.slice(first)) {
+    if (!line.trim()) continue;
+    const option = optionAt(line);
+    if (option) {
+      if (Number(option[2]) !== options.length + 1 || /^\[[ ✔x]\]/.test(option[3])) return null;
+      if (option[1] === '❯') carets++;
+      options.push({ index: options.length + 1, keys: option[2], label: option[3].trim() });
+      wraps = true;
+    } else {
+      const text = line.trim();
+      const last = options[options.length - 1];
+      if (!/^\s{4,}/.test(line)) return null;
+      // A sentence that ended on a full line is over: what follows it is what is written under the answer.
+      wraps = wraps && cells(before) + 1 + cells(text.split(' ')[0]) > width && !(/[.!?]$/.test(before) && /^[\p{Lu}'"“]/u.test(text));
+      if (wraps) last.label += ` ${text}`;
+      else last.description = last.description ? `${last.description} ${text}` : text;
+    }
+    before = line;
+  }
+  if (options.length < 2 || carets !== 1) return null;
+  if (reviewing && options.length === 2 && options[0].label === 'Submit answers') {
+    return { kind: 'choice', question: 'Send these answers?', detail: asked.map((line) => line.replace(/:\s{2,}/, ': ')).join(' · ') || undefined, options };
+  }
+  const last = options[options.length - 1];
+  if (last.label === 'Type something else') last.typed = true;
+  return { kind: 'choice', question: asked.join(' ') || 'Waiting for an answer', options };
+}
+
 export const FOLDER_TRUST_QUESTION = 'Is this a project you created or one you trust?';
 
 function knownDialog(prompt: AgentPrompt, tail: string): AgentPrompt {
@@ -320,6 +388,10 @@ function knownDialog(prompt: AgentPrompt, tail: string): AgentPrompt {
 }
 
 export function promptForTail(tail: string, cliId?: string | null): AgentPrompt | null {
+  if (cliId === 'claude') {
+    const asked = claudeQuestion(tail);
+    if (asked !== undefined) return asked;
+  }
   if (cliId === 'codex' && codexReturnedToInput(tail)) return null;
   const codexMenu = cliId === 'codex' ? parseCodexWrappedPermission(tail) : undefined;
   const raw = codexMenu === undefined ? parseAgentPrompt(tail) : codexMenu;

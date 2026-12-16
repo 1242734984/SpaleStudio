@@ -5,12 +5,13 @@ import { freeTerminalName } from './terminal-names';
 import { RANDOM_AGENT_NAMES } from '../../shared/constants';
 import { sshComputers } from '../stores/ssh-computers-store';
 import { noteRemoteSeen, observeTerminalRemotes, terminalRemote } from '../stores/terminal-remote-store';
-import type { SshTypedReach } from '../../shared/types';
-import { isPasswordQuestion, isQuestion, lineInFolder, remoteCommandLine } from './ssh-computers';
+import type { SshTilePlace, SshTypedReach } from '../../shared/types';
+import { isPasswordQuestion, isQuestion, lineInFolder, remoteCommandLine, stepInto } from './ssh-computers';
 import { remoteFromPrompt, type RemoteSeen } from './terminal-remote';
 import { writeTerminal } from './terminal-input';
 import { cliReportCode } from './cli-report-code';
 import { forgetAgentScreen } from './agent-screen';
+import { recentOutput } from './terminal-io';
 import { forgetRemoteLaunch, noteRemoteLaunch } from './agent-launch';
 
 export interface SshLaunch {
@@ -26,8 +27,10 @@ export interface SshLaunch {
    * before, when they chose to keep that; anything else it asks is theirs to answer.
    */
   typed?: SshTypedReach;
-  /** The folder on the far side the command is run in. */
+  /** The folder on the far side the command is run in; without a command, the one the shell is taken to. */
   folder?: string;
+  /** The conversation the command starts or goes back to, by its id. */
+  conversation?: string;
 }
 
 interface Pending extends SshLaunch {
@@ -71,14 +74,40 @@ const renameTile = (id: string, wanted: string): void => {
   useDockStore.getState().updateTabName('dock_agent_' + id, next);
 };
 
-function setTileSsh(id: string, next: { computer: string; cli?: string } | undefined): void {
+const samePlace = (a: SshTilePlace | undefined, b: SshTilePlace | undefined) =>
+  (['computer', 'cli', 'folder', 'conversation'] as const).every((key) => (a?.[key] ?? '') === (b?.[key] ?? ''));
+function setTileSsh(id: string, next: SshTilePlace | undefined): void {
   const session = useTerminalStore.getState().sessions.find((s) => s.id === id);
-  if (!session) return;
-  if ((session.ssh?.computer ?? '') === (next?.computer ?? '') && (session.ssh?.cli ?? '') === (next?.cli ?? '')) return;
+  if (!session || samePlace(session.ssh, next)) return;
   useTerminalStore.setState((state) => ({ sessions: state.sessions.map((s) => (s.id === id ? { ...s, ssh: next } : s)) }));
 }
+/**
+ * What a tile on a saved computer keeps of it: the folder its prompt showed last before its agent started, the agent
+ * there, and the conversation that agent holds.
+ */
+function placeOn(id: string, computer: string, cli: string | undefined): SshTilePlace {
+  const before = useTerminalStore.getState().sessions.find((s) => s.id === id)?.ssh;
+  const known = before?.computer === computer ? before : undefined;
+  const entry = terminalRemote(id);
+  const folder = !cli && entry && !entry.elsewhere && !pending.has(id) ? entry.seen.folder ?? known?.folder : known?.folder;
+  const conversation = cli && known?.cli === cli ? known.conversation : undefined;
+  return { computer, ...(cli ? { cli } : {}), ...(folder ? { folder } : {}), ...(conversation ? { conversation } : {}) };
+}
+
+/** Notes which conversation the agent in a tile holds on the other computer, and the folder it holds it in. */
+export function setTileConversation(id: string, conversation: string | undefined, folder?: string): void {
+  const session = useTerminalStore.getState().sessions.find((s) => s.id === id);
+  const told = { conversation, ...(folder ? { folder } : {}) };
+  if (session?.ssh?.computer) setTileSsh(id, { ...session.ssh, ...told });
+  else if (session?.sshTyped) setTileTyped(id, { ...session.sshTyped, ...told });
+}
+export const tileConversationThere = (id: string): string | undefined => {
+  const session = useTerminalStore.getState().sessions.find((s) => s.id === id);
+  return session?.ssh?.computer ? session.ssh.conversation : session?.sshTyped?.conversation;
+};
+
 const sameReach = (a: SshTypedReach | undefined, b: SshTypedReach | undefined) =>
-  (['host', 'user', 'port', 'keyFile', 'jump', 'configFile', 'folder', 'cli'] as const).every((key) => (a?.[key] ?? '') === (b?.[key] ?? '')) && !a === !b;
+  (['host', 'user', 'port', 'keyFile', 'jump', 'configFile', 'folder', 'cli', 'conversation'] as const).every((key) => (a?.[key] ?? '') === (b?.[key] ?? '')) && !a === !b;
 function setTileTyped(id: string, next: SshTypedReach | undefined): void {
   const session = useTerminalStore.getState().sessions.find((s) => s.id === id);
   if (!session || sameReach(session.sshTyped, next)) return;
@@ -103,7 +132,9 @@ function keepTypedReach(id: string): void {
   const cli = useSshLaunchStore.getState().cliBySession[id];
   const before = session.sshTyped;
   const folder = !cli && !entry.elsewhere ? entry.seen.folder ?? before?.folder : before?.folder;
-  setTileTyped(id, { ...known.reach, ...(folder ? { folder } : {}), ...(cli && !entry.elsewhere ? { cli } : {}) });
+  const held = cli && !entry.elsewhere ? cli : undefined;
+  const conversation = held && before?.cli === held ? before.conversation : undefined;
+  setTileTyped(id, { ...known.reach, ...(folder ? { folder } : {}), ...(held ? { cli: held } : {}), ...(conversation ? { conversation } : {}) });
 }
 function readTypedReach(id: string): void {
   const entry = terminalRemote(id);
@@ -135,7 +166,7 @@ export function noteRemoteAgent(id: string, cli: string): void {
     useSshLaunchStore.setState((state) => ({ cliBySession: { ...state.cliBySession, [id]: cli } }));
   }
   const computer = useTerminalStore.getState().sessions.find((s) => s.id === id)?.ssh?.computer ?? savedComputerOf(id)?.id;
-  if (computer) setTileSsh(id, { computer, cli });
+  if (computer) setTileSsh(id, placeOn(id, computer, cli));
   else keepTypedReach(id);
   const name = useTerminalStore.getState().sessions.find((s) => s.id === id)?.name?.trim() ?? '';
   const ours = remoteNamed.get(id);
@@ -150,7 +181,7 @@ export function nameTileForRemote(id: string): void {
   const { remote, seen } = entry;
   const saved = savedComputerOf(id);
   const agent = useSshLaunchStore.getState().cliBySession[id];
-  setTileSsh(id, saved ? { computer: saved.id, ...(agent ? { cli: agent } : {}) } : undefined);
+  setTileSsh(id, saved ? placeOn(id, saved.id, agent) : undefined);
   if (saved) setTileTyped(id, undefined);
   else readTypedReach(id);
   if (agent) return;
@@ -164,7 +195,31 @@ export function nameTileForRemote(id: string): void {
 const BACK_HERE_MS = 1500;
 const backHere = new Map<string, ReturnType<typeof setTimeout>>();
 
+/** What ssh says when the line broke under it; leaving a computer says only "Connection to lab-pc closed." */
+const CUT_OFF = /client_loop: send disconnect|connection (?:to \S+ )?(?:reset|aborted|timed out|closed by remote host)|\bserver \S+ not responding|broken pipe|closed by remote host/i;
+export const saysCutOff = (output: string): boolean => CUT_OFF.test(output.slice(-600));
+
+// A terminal whose ssh broke (the computer slept, the network changed) is back at a prompt here, but nobody left the
+// other computer: the tile keeps where it was, so a workspace opened again is back there. It is over once the person
+// runs something in it here.
+const cutOff = new Map<string, { typed: boolean }>();
+function ended(id: string): void {
+  setTileSsh(id, undefined);
+  setTileTyped(id, undefined);
+  reachOf.delete(id);
+}
+export function typedHere(id: string, data: string): void {
+  const cut = cutOff.get(id);
+  if (!cut || terminalRemote(id)) return;
+  if (/^[^\x00-\x1f\x7f]/.test(data) || data.startsWith('\x1b[200~')) cut.typed = true;
+  if (!cut.typed || !/[\r\n]/.test(data)) return;
+  cutOff.delete(id);
+  ended(id);
+}
+
 export function sshLaunchLostSight(id: string): void {
+  const before = useTerminalStore.getState().sessions.find((s) => s.id === id);
+  const [ssh, sshTyped] = [before?.ssh, before?.sshTyped];
   remoteAgentEnded(id);
   const waiting = backHere.get(id);
   if (waiting) clearTimeout(waiting);
@@ -172,9 +227,13 @@ export function sshLaunchLostSight(id: string): void {
     backHere.delete(id);
     if (terminalRemote(id)) return;
     forget(id);
-    setTileSsh(id, undefined);
-    setTileTyped(id, undefined);
-    reachOf.delete(id);
+    if ((ssh || sshTyped) && saysCutOff(recentOutput(id))) {
+      cutOff.set(id, { typed: false });
+      setTileSsh(id, ssh);
+      setTileTyped(id, sshTyped);
+      return;
+    }
+    ended(id);
     const name = useTerminalStore.getState().sessions.find((s) => s.id === id)?.name?.trim() ?? '';
     const ours = remoteNamed.get(id);
     if (ours && withoutNumber(name) === withoutNumber(ours) || (name && savedComputerNamed(name))) {
@@ -198,7 +257,7 @@ export function remoteAgentEnded(id: string): void {
   wentTo.delete(id);
   forgetRemoteLaunch(id);
   const ssh = useTerminalStore.getState().sessions.find((s) => s.id === id)?.ssh;
-  if (ssh?.cli) setTileSsh(id, { computer: ssh.computer });
+  if (ssh?.cli) setTileSsh(id, { computer: ssh.computer, ...(ssh.folder ? { folder: ssh.folder } : {}) });
   if (id in useSshLaunchStore.getState().cliBySession) {
     useSshLaunchStore.setState((state) => {
       const next = { ...state.cliBySession };
@@ -223,11 +282,17 @@ const forget = (id: string) => {
 
 export function expectSshLaunch(id: string, launch: SshLaunch): void {
   forget(id);
+  cutOff.delete(id);
   pending.set(id, { ...launch, answered: false, at: Date.now(), patience: null, retries: RETRIES });
   // A hand-typed ssh has no saved computer: the tile keeps how to reach it, so it comes back again if the app
   // is closed before this sign-in is over.
-  if (launch.typed) setTileTyped(id, launch.typed);
-  else setTileSsh(id, { computer: launch.computerId, ...(launch.cliId ? { cli: launch.cliId } : {}) });
+  const { conversation } = launch;
+  if (launch.typed) setTileTyped(id, { ...launch.typed, conversation });
+  else {
+    const before = useTerminalStore.getState().sessions.find((s) => s.id === id)?.ssh;
+    const folder = launch.folder ?? (before?.computer === launch.computerId ? before.folder : undefined);
+    setTileSsh(id, { computer: launch.computerId, ...(launch.cliId ? { cli: launch.cliId } : {}), ...(folder ? { folder } : {}), ...(conversation ? { conversation } : {}) });
+  }
   if (launch.cliId && useSshLaunchStore.getState().cliBySession[id] !== launch.cliId) {
     useSshLaunchStore.setState((state) => ({ cliBySession: { ...state.cliBySession, [id]: launch.cliId! } }));
   }
@@ -267,7 +332,8 @@ async function stillConnected(id: string, processId: string): Promise<boolean> {
 const running = new Set<string>();
 
 async function run(id: string, launch: Pending, prompt: string): Promise<void> {
-  if (pending.get(id) !== launch || !launch.command || !launch.processId || running.has(id)) return;
+  const step = launch.command ? null : stepInto(launch.folder, prompt);
+  if (pending.get(id) !== launch || (!launch.command && !step) || !launch.processId || running.has(id)) return;
   running.add(id);
   try {
     if (!(await stillConnected(id, launch.processId))) {
@@ -278,6 +344,7 @@ async function run(id: string, launch: Pending, prompt: string): Promise<void> {
     }
     if (pending.get(id) !== launch) return;
     pending.delete(id);
+    if (!launch.command) { writeTerminal(id, `${step}\r`); return; }
     writeTerminal(id, `${lineInFolder(remoteCommandLine(launch.command, launch.env, prompt, launch.fallback), launch.folder, prompt)}\r`);
     // No prompt will show the folder that line went to: the agent draws over it.
     const entry = launch.folder ? terminalRemote(id) : undefined;
@@ -308,7 +375,8 @@ export function sshLaunchSettled(id: string, line: string): void {
     return;
   }
   if (isQuestion(text)) { launch.asked = true; return; }
-  if (!launch.command) { pending.delete(id); return; }
+  // A shell alone is taken back to its folder at a prompt that is known to be one, and not typed into otherwise.
+  if (!launch.command && !(remoteFromPrompt(text) && stepInto(launch.folder, text))) { pending.delete(id); return; }
   if (remoteFromPrompt(text)) { launch.prompt = 1; void run(id, launch, text); return; }
   launch.patience = setTimeout(() => { launch.patience = null; launch.prompt = 2; void run(id, launch, text); }, UNKNOWN_PROMPT_MS);
 }

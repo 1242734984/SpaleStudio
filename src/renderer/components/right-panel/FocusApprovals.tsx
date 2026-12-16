@@ -58,7 +58,7 @@ const ApprovalCard: React.FC<{
       <span className="focus-approval-agent" style={{ color: agent.accent }}>{agent.label}</span>
       {following === agent.sessionId && <span className="focus-approval-following">Following</span>}
     </div>
-    <PromptAnswers notification={notification} guard={stillOwned} className="focus-approval-answers"
+    <PromptAnswers notification={notification} guard={stillOwned} className="focus-approval-answers" onTyped={() => showPermissionTerminal(notification)}
       onSent={option => onSent(isNegativeOption(option) ? 'decline' : 'accept')} />
     <div className="focus-approval-actions">
       <button type="button" className="focus-approval-terminal" onClick={() => showPermissionTerminal(notification)}>Show terminal</button>

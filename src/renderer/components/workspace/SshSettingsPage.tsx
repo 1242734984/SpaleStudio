@@ -18,6 +18,7 @@ import { AdminChoices, SshSessions } from './SshSessions';
 import { LOOKING, sameComputer, useSshDiscovery } from './SshFinder';
 import { WebLinkSection } from './WebLinkSection';
 import { TypedPasswordsSection } from './TypedPasswordsSection';
+import { OtherSpacesSection } from './OtherSpacesSection';
 import './ssh-settings.css';
 
 const reason = (failure: unknown) => String((failure as Error)?.message ?? failure).replace(/^Error:\s*/, '');
@@ -117,6 +118,8 @@ export const SshSettingsPage: React.FC = () => {
           )}
         </ul>
       </section>
+
+      {computers.length > 0 && <OtherSpacesSection />}
 
       {sessions > 0 && (
         <section className="sss-sec">

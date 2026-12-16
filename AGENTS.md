@@ -185,6 +185,12 @@ fresh start as the fallback), and only in a folder the prompt gave as a whole pa
 once the agent draws its screen, so the tile keeps it while the agent runs (`notePromptSeen` in
 `lib/ssh-launch.ts`). `scripts/check-ssh-typed-restore.ts` holds the interface half.
 
+For Claude Code over ssh the conversation itself is known, not guessed. Its list of running sessions is read on that
+computer (`src-tauri/src/sshconversation.rs`, over the terminal's own way in, read only), the tile keeps the id and
+the folder (`lib/ssh-conversation.ts`), and after a restart it goes back with `--resume`. The whole conversation so
+far is brought for the tile's chat and its title, a page at a time (`lib/remote-past.ts`). Codex and OpenCode keep no
+such list: over ssh they continue the latest conversation of the folder. `scripts/check-ssh-conversation.ts` holds it.
+
 ## A computer saved without its account gets it before ssh is typed
 
 An ssh that names no account signs in as the account of this computer, which another computer often does not know.
@@ -237,6 +243,23 @@ does two things with that, both for the computer the agent's own process is on:
   the person's other computers and whether each is connected now (the `computers` tool). That asks the private
   networks' own lists and tries saved computers; it never tries the local network address by address.
 
+A person is never asked to choose between "Browser 1" and "Browser 2". `src-tauri/src/browser_places.rs` knows every
+browser by its name, its computer and the page in front in it: the ones here from this computer, the others told by
+the SpaleStudio there (`bridge.ownBrowsers`, over ssh). Which computer a browser is on is kept for next time; a page's
+title never is, and one of a private window is never told. The `computers` tool gives an agent the choices to offer,
+and a question whose choices name a browser's id is drawn with them wherever an agent's question is drawn
+(`notifications/BrowserAnswer.tsx`, in `PromptAnswers.tsx` and the Swarm's choice dialog; over a terminal that shows
+the question itself, `TerminalBrowserAsk` in `terminal/TileAsk.tsx`). A choice goes only by the id, never by its
+words. `scripts/check-browser-answers-browser.cjs` holds this.
+
+The sidebar says it of SpaleSpaces too (`layout/SidebarComputers.tsx`, `lib/other-spaces.ts`): the ones here under
+"This computer", the ones open on the saved computers under that computer's name, and one whose terminals are all on
+another computer over ssh with that name under its own. `src-tauri/src/other_spaces.rs` asks the saved computers
+`workspaces.list`, a call that only reads, over ssh and with the token there. It opens no port, starts nothing there,
+takes over names and terminal ids but no folders, and does not knock again on a computer that has no SpaleStudio or
+refused the sign-in until the person asks. Off in Settings > SSH (`otherComputersSpaces`).
+`scripts/check-other-spaces-browser.cjs` holds the interface half.
+
 Claude Code reads only the first 2 KB of a server's instructions, and Codex shows its model only the first 240
 characters or so. So the line stands first, with what matters most at its start, and a new sentence takes the place
 of another; tests in `memmcp.rs` and `this_computer.rs` hold both lengths. Codex also starts the server without
@@ -251,6 +274,13 @@ and the work area shows nothing of it (`src/renderer/stores/closing-workspaces-s
 `animateWorkspaceClose`). Every way to close or delete a workspace by hand goes through `closeRow` in
 `layout/Sidebar.tsx`, so a new one does too. `scripts/check-navigation-motion-browser.cjs`,
 `scripts/check-space-close-batch.cjs` and `scripts/check-terminal-close.cjs` hold this.
+
+## Full screen is left as soon as the window does not fill its screen
+
+In full screen Windows gives the window no frame: nothing to drag at its corners, and a maximized one covers the
+taskbar or leaves a black strip there. So full screen has one owner, `src-tauri/src/full_screen.rs`: it is turned on
+only by the person (F11, or the menu that shows it), says how to leave it, ends when the window is maximized or restored, and is
+taken off a window that no longer fills its screen. Nothing else calls `set_fullscreen`.
 
 ## The window and everything outside it speak one protocol
 

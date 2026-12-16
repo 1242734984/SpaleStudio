@@ -4,7 +4,7 @@ import { createCommandSession } from './create-terminal-session';
 import { expectSshLaunch, useSshLaunchStore, type SshLaunch } from './ssh-launch';
 import { watchNoTerminalThere } from './ssh-studio-closed';
 import { writeTerminal } from './terminal-input';
-import { SSH_PLAIN, continuedAgentLine, folderToReturnTo, typedSshLine, type SshComputer } from './ssh-computers';
+import { SSH_PLAIN, folderToReturnTo, remoteAgentStart, typedSshLine, type SshComputer } from './ssh-computers';
 import { settleSshAccount, sshComputer, sshLine } from '../stores/ssh-computers-store';
 import { useToastStore } from '../stores/toast-store';
 import { useTerminalStore } from '../stores/terminal-store';
@@ -34,6 +34,16 @@ function remoteAgentLine(cliId: string | undefined, level: SpacePermission) {
   const bin = cliId ? AGENT_CMD[cliId] : undefined;
   return { flags, fresh: bin ? [bin, ...args].join(' ') : null };
 }
+
+const newId = () => crypto.randomUUID();
+
+/** The tiles that went on with "the last conversation" of a place, by that place: only one of them can have it. */
+const continuing = new Map<string, string>();
+const placeKey = (where: string, folder: string | null | undefined, cliId: string) => [where, (folder || '~').toLowerCase(), cliId].join('\u0000');
+const alreadyContinued = (key: string): boolean => {
+  const holder = continuing.get(key);
+  return !!holder && useTerminalStore.getState().sessions.some((s) => s.id === holder);
+};
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 function remoteAgentGone(id: string, ms: number): Promise<boolean> {
@@ -72,8 +82,9 @@ export async function switchRemoteAgent(id: string, cliId: string, extraArgs: st
   if (!fresh) throw new Error(`${cli.name} has no command to start it.`);
   const extra = extraArgs.filter((arg) => /^[A-Za-z0-9_.:=/@+[\]-]+$/.test(arg));
   if (extra.length !== extraArgs.length) throw new Error(`That choice cannot be passed to ${cli.name} on ${computer.name}.`);
+  const start = remoteAgentStart(cli.id, [fresh, ...extra].join(' '), { newId });
   expectSshLaunch(id, {
-    computerId: computer.id, password: false, command: [fresh, ...extra].join(' '), cliId: cli.id,
+    computerId: computer.id, password: false, command: start.command, cliId: cli.id, ...(start.conversation ? { conversation: start.conversation } : {}),
     ...(flags && Object.keys(flags.env).length ? { env: flags.env } : {}),
   });
   const patch = level === 'skip' ? { autoAccept: true, permission: undefined } : { autoAccept: false, permission: level === 'ask' ? undefined : level };
@@ -102,23 +113,30 @@ export async function openSshSession(
   options: Pick<CommandOptions, 'cwd' | 'signal' | 'onPreparationProgress' | 'name' | 'historyKey' | 'historyArchiveId'> = {},
   background = false,
   permission?: SpacePermission,
-  resume = false,
+  /** The terminal comes back: into the folder it was in, and its agent into the conversation it held. */
+  back?: { folder?: string; conversation?: string },
 ): Promise<TerminalSession> {
   const project = captureWorkspaceProjectContext(!!options.signal);
   const computer = await withAccount(saved);
   if (!project.isCurrent() || options.signal?.aborted) throw new DOMException('Terminal launch cancelled: project changed', 'AbortError');
-  const cli = cliId && cliId !== SSH_PLAIN ? getAgentCli(cliId) : undefined;
+  const folder = back?.folder ? folderToReturnTo(back.folder) : undefined;
+  // In a folder that cannot be typed back its agent would start in another one: the shell is opened by itself.
+  const cli = cliId && cliId !== SSH_PLAIN && folder !== null ? getAgentCli(cliId) : undefined;
   const admin = computer.admin ? await adminAllowed(computer, cli?.id) : false;
   const session = await createCommandSession({
     ...options, name: options.name || computer.name, command: sshLine({ ...computer, admin }), resourceProvider: 'unknown',
   }, background);
   const level = cli && permission ? spacePermissionFor(cli.id, permission, useCliCapsStore.getState().caps[cli.id]?.permissionModes) : 'ask';
   const { flags, fresh } = remoteAgentLine(cli?.id, level);
-  const continued = resume ? continuedAgentLine(fresh, cli?.continueTemplate) : null;
+  const key = cli ? placeKey(computer.id, folder, cli.id) : '';
+  const start = remoteAgentStart(cli?.id, fresh, { template: cli?.continueTemplate, resume: !!back, conversation: back?.conversation, shared: !!cli && alreadyContinued(key), newId });
+  if (start.continuing) continuing.set(key, session.id);
   const launch: SshLaunch = {
     computerId: computer.id, password: !!computer.password,
-    command: continued ?? fresh,
-    ...(continued && fresh ? { fallback: fresh } : {}),
+    command: start.command,
+    ...(start.fallback ? { fallback: start.fallback } : {}),
+    ...(start.conversation ? { conversation: start.conversation } : {}),
+    ...(folder ? { folder } : {}),
     ...(flags && Object.keys(flags.env).length ? { env: flags.env } : {}),
     ...(cli ? { cliId: cli.id } : {}),
   };
@@ -150,12 +168,15 @@ export async function openTypedSshSession(
   const session = await createCommandSession({ ...options, name: options.name || reach.host, command: line, resourceProvider: 'unknown' }, false);
   const level = cli && permission ? spacePermissionFor(cli.id, permission, useCliCapsStore.getState().caps[cli.id]?.permissionModes) : 'ask';
   const { flags, fresh } = remoteAgentLine(cli?.id, level);
-  const continued = continuedAgentLine(fresh, cli?.continueTemplate);
+  const key = cli ? placeKey(`${reach.user ?? ''}@${reach.host}:${reach.port ?? ''}`, folder, cli.id) : '';
+  const start = remoteAgentStart(cli?.id, fresh, { template: cli?.continueTemplate, resume: true, conversation: reach.conversation, shared: !!cli && alreadyContinued(key), newId });
+  if (start.continuing) continuing.set(key, session.id);
   expectSshLaunch(session.id, {
     computerId: '', password: true, typed: reach,
-    command: continued ?? fresh,
-    ...(folder && cli ? { folder } : {}),
-    ...(continued && fresh ? { fallback: fresh } : {}),
+    command: start.command,
+    ...(folder ? { folder } : {}),
+    ...(start.fallback ? { fallback: start.fallback } : {}),
+    ...(start.conversation ? { conversation: start.conversation } : {}),
     ...(flags && Object.keys(flags.env).length ? { env: flags.env } : {}),
     ...(cli ? { cliId: cli.id } : {}),
   });

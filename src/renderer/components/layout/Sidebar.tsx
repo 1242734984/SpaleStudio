@@ -70,6 +70,9 @@ import { changeWorkspaceFolder, duplicateWorkspace, EDIT_WORKSPACE_EVENT } from 
 import { SidebarNotice } from './SidebarNotice';
 import { SidebarFooter } from './SidebarFooter';
 import { SidebarChats } from '../chat/SidebarChats';
+import { OtherComputers, RunsOn, ThisComputer, useComputersOn } from './SidebarComputers';
+import { runsOn, useOtherSpacesWatch } from '../../lib/other-spaces';
+import { useSshComputers } from '../../stores/ssh-computers-store';
 import { dockFront } from './places';
 
 
@@ -438,6 +441,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
     }
     return out;
   }, [remoteById, remoteClis]);
+  const savedComputers = useSshComputers();
+  const showComputers = useOtherSpacesWatch();
+  const othersOn = useComputersOn().length > 0 && showComputers;
   const sessionById = (id: string) => sessions.find((s) => s.id === id);
   const activeTerminalId = useTerminalStore((s) => s.activeId);
   const agentStatuses = useAgentStatusStore((s) => s.agents);
@@ -1183,6 +1189,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
       )}
 
       <div className="sb-list" role="list">
+        {othersOn && !collapsed && count > 0 && <ThisComputer />}
         {count > 0 && ordered.map((r, index) => {
             if (isLeaving(r)) return null;
             const setupId = r.entryKey ? entryByKey.get(r.entryKey)?.spaceDraftId : undefined;
@@ -1196,6 +1203,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
             const ownedTerminals = !setupId && r.kind === 'terminals' && r.entryKey
               ? workspaceTerminals(sessions, r.workspaceId, currentWorkspaceId) : [];
             const terminals = ownedTerminals.length;
+            const elsewhere = terminals > 0 ? runsOn(ownedTerminals, remoteById, savedComputers) : null;
             const agents = ownedTerminals.filter(s => s.type === 'agent').length;
             const countShown = terminals > 1 ? terminals : 0;
             const countTitle = agents > 0
@@ -1212,7 +1220,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
                 : r.workspaceId
                   ? (workspaceList.find((w) => w.id === r.workspaceId)?.projectName ?? null)
                   : (r.renamed ? KIND_LABEL[r.kind] : null);
-            const tooltip = path ? `${r.name}\n${path}` : r.name;
+            const tooltip = [r.name, path, elsewhere && `On ${elsewhere}, over ssh`].filter(Boolean).join('\n');
             const dropSide = drop?.id === r.key && dragId && dragId !== r.key ? drop.side : null;
             const entry = r.entryKey ? entryByKey.get(r.entryKey) ?? null : null;
             const listable = !collapsed && (!!entry || building);
@@ -1329,6 +1337,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
                         onDoubleClick={(e) => e.stopPropagation()}
                         onMouseDown={(e) => e.stopPropagation()}
                       />
+                    ) : elsewhere ? (
+                      <span className="sb-row-two"><span className="sb-row-label">{r.name}</span><RunsOn computer={elsewhere} /></span>
                     ) : (
                       <span className="sb-row-label">{r.name}</span>
                     )}
@@ -1443,6 +1453,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
                </div>
              );
            })}
+        {othersOn && <OtherComputers collapsed={collapsed} onTip={showRailTip} onTipGone={hideRailTip} />}
        </div>
 
       <SidebarChats collapsed={collapsed} />

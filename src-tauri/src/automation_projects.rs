@@ -49,7 +49,7 @@ fn restore_paths(v:&Value,root:&str)->Result<(),String>{
 pub fn restore_snapshot(data:&Value,root:&str,project:&str)->Result<Value,String>{
     if data["projectId"].as_str()!=Some(project){return Err("Saved Space belongs to another project.".into());}
     let source_revision=space_revision(data)?;restore_paths(data,root)?;
-    let configs=data["terminalConfigs"].as_array().filter(|v|v.len()<=24).ok_or("Saved Space must have at most 24 exact terminal configs.")?;
+    let configs=data["terminalConfigs"].as_array().filter(|v|v.len()<=999).ok_or("Saved Space must name its terminal configs.")?;
     let ids=data["terminalSessionIds"].as_array().filter(|v|v.len()==configs.len()&&v.iter().all(Value::is_string)).ok_or("Saved terminal identities do not match its slots.")?;
     if ids.iter().filter_map(Value::as_str).collect::<std::collections::HashSet<_>>().len()!=ids.len(){return Err("Saved terminal identities are duplicated.".into());}
     restore_component(&data["dockLayout"],ids)?;restore_component(&data["floatingPanels"],ids)?;

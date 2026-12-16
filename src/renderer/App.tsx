@@ -135,6 +135,7 @@ import type {
   SplitDirection, TerminalSession,
 } from '../shared/types';
 import { SwarmPopoutHost } from './components/swarm/SwarmPopoutHost';
+import { toggleFullScreen } from './lib/full-screen';
 
 const bootSweep = pageBootSessionSweep(window);
 function sweepOrphanSessionsAtBoot(): Promise<void> {
@@ -581,7 +582,7 @@ const MainApp: React.FC = () => {
     restoreMediaWorkspaceState(snap.mediaState);
 
     let createdSessions: (string | null)[] = [];
-    let terminals = (snap.terminals || []).slice(0, 24);
+    let terminals = snap.terminals || [];
     const workspace = useEnhancedWorkspaceStore.getState();
     if (terminals.length > 0 && !reviewedSessionIds && ownsHistory('space', workspace.currentWorkspaceId)) {
       try {
@@ -1601,7 +1602,7 @@ const MainApp: React.FC = () => {
           const session = await openSshSession(savedComputer, config.ssh.cli ?? SSH_PLAIN, {
             cwd: config.cwd || undefined, signal, onPreparationProgress: preparationProgress, name: config.name || undefined,
             historyKey: history?.historyKey, historyArchiveId: history?.latestArchiveId || undefined,
-          }, false, config.autoAccept ? 'skip' : config.permission ?? 'ask', true);
+          }, false, config.autoAccept ? 'skip' : config.permission ?? 'ask', { folder: config.ssh.folder, conversation: config.ssh.conversation });
           if (signal?.aborted) break;
           const restored = { ...(useTerminalStore.getState().sessions.find(s => s.id === session.id) ?? session) };
           applySavedTerminalIdentity(restored, config, history, useEnhancedWorkspaceStore.getState().currentWorkspaceId);
@@ -1869,7 +1870,7 @@ const MainApp: React.FC = () => {
       { id: 'media-next', label: 'Next Track', category: 'Media', action: () => useMediaStore.getState().playNext() },
       { id: 'media-prev', label: 'Previous Track', category: 'Media', action: () => useMediaStore.getState().playPrevious() },
       { id: 'toggle-fullscreen', label: 'Toggle Fullscreen', shortcut: 'F11', category: 'Layout', action: () => {
-        window.spalestudio.toggleFullscreen();
+        void toggleFullScreen();
       }},
       { id: 'all-gui', label: 'Space: All in GUI (every agent shows its GUI where it stands)', category: 'Layout', action: () => { allToGui(); } },
       { id: 'all-terminals', label: 'Space: All in terminals (every agent shows its terminal where it stands)', category: 'Layout', action: () => { allToTerminalFaces(); } },

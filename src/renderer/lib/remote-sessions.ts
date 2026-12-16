@@ -260,6 +260,7 @@ function remoteSessionOf(session: TerminalSession, prompts: Map<string, SpaleNot
     question: asked?.question ?? null,
     questionDetail: asked?.detail ?? null,
     choices: asked?.options.map((option) => option.label) ?? [],
+    choiceNotes: asked?.options.some((option) => option.description) ? asked.options.map((option) => option.description ?? '') : [],
     createdAt: new Date(session.createdAt || Date.now()).toISOString(),
   };
 }

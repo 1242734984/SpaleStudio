@@ -1389,6 +1389,28 @@ impl Terminals {
         visit_as_typed(&remote, key_file, "", |there| crate::sshremote::cli_defaults_at(there, cli, profile))
     }
 
+    /// Visits the computer an agent of this terminal runs on: a saved one, with what was typed to the terminal's
+    /// own ssh when it needs that, or (`computer` null) the one that ssh went to, the way it got there.
+    fn visit_agents_computer<T>(&self, computer: &serde_json::Value, id: &str, key_file: &str,
+        visit: impl FnOnce(&crate::sshremote::Destination) -> Result<T, String>) -> Result<T, String> {
+        let remote = self.inner.lock().unwrap_or_else(|e| e.into_inner()).get(id)
+            .and_then(|s| s.runtime.last.as_ref().and_then(|state| state.remote.clone()).flatten());
+        if computer.is_null() { return visit_as_typed(&remote.ok_or("This terminal is not inside an ssh.")?, key_file, "", visit); }
+        let typed = remote.filter(|remote| remote.host.as_deref().zip(computer["host"].as_str()).is_some_and(|(typed, saved)| typed.eq_ignore_ascii_case(saved.trim())))
+            .map(|remote| crate::sshtyped::typed().answers(&remote.process_id)).unwrap_or_default();
+        visit(&crate::sshremote::Destination::from(computer)?.with_typed(typed))
+    }
+
+    /// The conversations Claude Code holds open on the computer this terminal's agent runs on (`sshconversation`).
+    pub fn ssh_conversations(&self, computer: &serde_json::Value, id: &str, key_file: &str) -> Result<serde_json::Value, String> {
+        self.visit_agents_computer(computer, id, key_file, crate::sshconversation::runs)
+    }
+
+    /// One of those conversations, a page at a time.
+    pub fn ssh_conversation_read(&self, computer: &serde_json::Value, id: &str, key_file: &str, conversation: &str, cursor: &str) -> Result<serde_json::Value, String> {
+        self.visit_agents_computer(computer, id, key_file, |there| crate::sshconversation::read(there, conversation, cursor))
+    }
+
     pub fn disconnect_ssh(&self, id: &str) -> Result<serde_json::Value, String> {
         self.runtime_states_with(true);
         let remote = self.inner.lock().unwrap_or_else(|e| e.into_inner()).get(id)

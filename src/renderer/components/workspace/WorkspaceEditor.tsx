@@ -9,11 +9,12 @@ import { useSshPanelStore } from '../../stores/ssh-panel-store';
 import { gridShape } from '../../stores/dock-store';
 import { getAgentCli } from '../../../shared/agent-clis';
 import { planSpaceEdit, type LiveShell } from '../../lib/space-edit-plan';
+import { SHELL_DIGITS_MOST, SHELL_SIZES, isShellSize, shellCount } from '../../lib/shell-count';
 import './workspace-editor.css';
 
 
-const TILE_COUNTS = [1, 2, 4, 6, 8, 12];
-const SHELLS_MAX = 24;
+/** A small picture of a larger grid than this shows nothing more. */
+const MINI_MOST = 20;
 
 export interface WorkspaceEditorProps {
   name: string;
@@ -46,12 +47,13 @@ function basename(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
-const MiniGrid: React.FC<{ count: number }> = ({ count }) => {
-  const { cols, rows } = gridShape(Math.max(1, count));
+const MiniGrid: React.FC<{ count: number; dashed?: boolean }> = ({ count: wanted, dashed }) => {
+  const count = Math.min(MINI_MOST, Math.max(1, wanted));
+  const { cols, rows } = gridShape(count);
   return (
     <span className="stg-mini" aria-hidden="true"
       style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}>
-      {Array.from({ length: cols * rows }, (_, i) => (i < count ? <i key={i} /> : <span key={i} style={{ visibility: 'hidden' }} />))}
+      {Array.from({ length: cols * rows }, (_, i) => (i < count ? <i key={i} className={dashed ? 'stg-dash' : undefined} /> : <span key={i} style={{ visibility: 'hidden' }} />))}
     </span>
   );
 };
@@ -71,11 +73,14 @@ export const WorkspaceEditor: React.FC<WorkspaceEditorProps> = ({
   const countRef = useRef(count);
   useEffect(() => { countRef.current = count; }, [count]);
   const setCount = (next: number) => {
-    const clamped = Math.max(1, Math.min(SHELLS_MAX, Math.floor(next)));
-    if (!Number.isFinite(clamped) || clamped === countRef.current) return;
+    const clamped = shellCount(next);
+    if (clamped === null || clamped === countRef.current) return;
     countRef.current = clamped;
     onLayoutChange(clamped);
   };
+
+  const custom = !isShellSize(count);
+  const countInput = useRef<HTMLInputElement>(null);
 
   const sshPanel = useSshPanelStore((s) => s.panel);
   useEffect(() => () => useSshPanelStore.getState().close(), []);
@@ -145,21 +150,27 @@ export const WorkspaceEditor: React.FC<WorkspaceEditorProps> = ({
               <div className="wed-sec">
                 <span className="wed-label">Shells <em>{shape.cols}×{shape.rows}</em></span>
                 <div className="wed-tiles" role="radiogroup" aria-label="How many shells">
-                  {TILE_COUNTS.map((n) => (
+                  {SHELL_SIZES.map((n) => (
                     <button key={n} type="button" role="radio" aria-checked={n === count} aria-label={`${n} shell${n === 1 ? '' : 's'}`}
                       className={`stg-tile wed-tile${n === count ? ' is-on' : ''}`} onClick={() => setCount(n)}>
                       <MiniGrid count={n} />
                       <span className="stg-n">{n}</span>
                     </button>
                   ))}
+                  <button type="button" role="radio" aria-checked={custom} aria-label={custom ? `Custom: ${count} shells` : 'Custom: any number of shells'}
+                    className={`stg-tile wed-tile${custom ? ' is-on' : ''}`} title="Any number of shells"
+                    onClick={() => { if (!custom) setCount(countRef.current + 1); countInput.current?.focus(); countInput.current?.select(); }}>
+                    <MiniGrid count={custom ? count : 5} dashed={!custom} />
+                    <span className="stg-n is-word">Custom</span>
+                  </button>
                 </div>
                 <div className="wed-count">
-                  <span>Any number, up to {SHELLS_MAX}</span>
+                  <span>Any number you like</span>
                   <span className="stg-step">
                     <button type="button" onClick={() => setCount(countRef.current - 1)} disabled={count <= 1} aria-label="One fewer shell">−</button>
-                    <input className="stg-count-input" type="number" inputMode="numeric" min={1} max={SHELLS_MAX} value={count} aria-label="Number of shells"
+                    <input ref={countInput} className="stg-count-input" type="number" inputMode="numeric" min={1} max={SHELL_DIGITS_MOST} value={count} aria-label="Number of shells"
                       onChange={(e) => { const n = Number(e.target.value); if (e.target.value !== '' && Number.isFinite(n)) setCount(n); }} />
-                    <button type="button" onClick={() => setCount(countRef.current + 1)} disabled={count >= SHELLS_MAX} aria-label="One more shell">+</button>
+                    <button type="button" onClick={() => setCount(countRef.current + 1)} disabled={count >= SHELL_DIGITS_MOST} aria-label="One more shell">+</button>
                   </span>
                 </div>
               </div>
@@ -193,7 +204,7 @@ export const WorkspaceEditor: React.FC<WorkspaceEditorProps> = ({
 
             <div className="wed-main">
               <FillBar terminals={count} allocation={allocation} onChange={onAllocationChange} customCommands={customCommands} available={available} />
-              <AgentAllocator terminals={count} allocation={allocation} onChange={onAllocationChange}
+              <AgentAllocator terminals={count} onTerminalsChange={setCount} allocation={allocation} onChange={onAllocationChange}
                 customCommands={customCommands} onCustomCommandsChange={onCustomCommandsChange} available={available} />
             </div>
             </fieldset>

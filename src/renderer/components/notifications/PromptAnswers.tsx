@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { isNegativeOption, type AgentPromptOption } from '../../../shared/agent-prompt';
 import type { PermissionNotification } from '../../lib/permission-consent';
+import { browserDevice } from '../../lib/browser-places';
+import { BrowserAnswer, useBrowserAnswers } from './BrowserAnswer';
 import './prompt-answers.css';
 
 type Status = 'ready' | 'stale' | 'failed';
@@ -14,14 +16,17 @@ export const PromptAnswers: React.FC<{
   /** Checked again right before an answer is sent; false means the request is no longer this GUI's to answer. */
   guard?: () => boolean;
   onSent?: (option: AgentPromptOption) => void;
+  /** An answer that takes words was picked: they are typed in the terminal, so this shows it. */
+  onTyped?: () => void;
   /** Hides the question when the surface shows it itself. */
   hideQuestion?: boolean;
   className?: string;
-}> = ({ notification: n, guard, onSent, hideQuestion, className }) => {
+}> = ({ notification: n, guard, onSent, onTyped, hideQuestion, className }) => {
   const [pending, setPending] = useState<number | null>(null);
   const [status, setStatus] = useState<Status>('ready');
   useEffect(() => { setPending(null); setStatus('ready'); }, [n.promptId]);
   const prompt = n.prompt;
+  const browsers = useBrowserAnswers(prompt?.options);
   if (!prompt) return null;
   const permission = prompt.kind === 'permission';
   const yes = permission ? prompt.options.findIndex(option => !isNegativeOption(option)) : -1;
@@ -34,7 +39,7 @@ export const PromptAnswers: React.FC<{
     const { answerPromptOption } = await import('../../lib/permission-consent');
     const result = await answerPromptOption(n, index).catch(() => 'failed' as const);
     setPending(null);
-    if (result === 'sent') onSent?.(prompt.options[index]);
+    if (result === 'sent') { onSent?.(prompt.options[index]); if (prompt.options[index].typed) onTyped?.(); }
     else setStatus(result);
   };
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -50,10 +55,12 @@ export const PromptAnswers: React.FC<{
     {prompt.detail && <pre className="prompt-answers-detail">{prompt.detail.split(' · ').join('\n')}</pre>}
     <div className="prompt-answers-options" role="group" aria-label="Answers">
       {prompt.options.map((option, i) => <button type="button" key={`${i}-${option.label}`} disabled={blocked} aria-busy={pending === i || undefined}
-        className={`prompt-answer${i === yes ? ' prompt-answer--yes' : ''}${permission && isNegativeOption(option) ? ' prompt-answer--no' : ''}`}
+        className={`prompt-answer${browsers && browserDevice(option) ? ' prompt-answer--browser' : ''}${i === yes ? ' prompt-answer--yes' : ''}${permission && isNegativeOption(option) ? ' prompt-answer--no' : ''}`}
         onClick={() => void answer(i)}>
         <span className="prompt-answer-key" aria-hidden="true">{i + 1}</span>
-        <span className="prompt-answer-label">{pending === i ? 'Sending…' : option.label}</span>
+        {pending !== i && browsers && browserDevice(option) ? <BrowserAnswer option={option} answers={browsers} />
+          : <span className="prompt-answer-label">{pending === i ? 'Sending…' : option.label}
+            {pending !== i && option.description && <small>{option.description}</small>}</span>}
       </button>)}
     </div>
     {problem && <p className="prompt-answers-problem" role="alert">{problem}</p>}

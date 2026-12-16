@@ -170,6 +170,14 @@ export interface SshKeyMade {
   found: boolean;
 }
 
+/** A SpaleSpace open on another computer of this person; `terminals` are the ids of its terminals there. */
+export interface OtherSpace { id: string; name: string; terminals: string[] }
+/**
+ * A saved computer. `on`: it answered, and `spaces` is what is open there. Else why nothing is known: `off` or out of
+ * reach, `quiet` (its SpaleStudio is closed), `old` (too old to say), `none` (no SpaleStudio there), `refused` (the sign-in).
+ */
+export interface OtherComputer { id: string; name: string; state: 'on' | 'off' | 'quiet' | 'old' | 'none' | 'refused'; spaces: OtherSpace[] }
+
 export interface TerminalRemote {
   kind: 'ssh';
   processId: string;
@@ -215,6 +223,40 @@ export interface SshTypedReach {
   configFile?: string;
   folder?: string;
   cli?: string;
+  /** The conversation that agent holds there, by the CLI's own id, when it could be told. */
+  conversation?: string;
+}
+
+/** What a tile on a saved computer holds there: its agent, the folder it works in, and its conversation's id. */
+export interface SshTilePlace {
+  computer: string;
+  cli?: string;
+  folder?: string;
+  conversation?: string;
+}
+
+/** A Claude Code session a computer has running, as it keeps it itself. */
+/** One browser the Claude extension can show: what it is, where it is, and the page in front in it. */
+export interface BrowserPlace {
+  device: string;
+  browser: string;
+  /** Only where the same browser is there more than once. */
+  profile: string | null;
+  computer: string;
+  here: boolean;
+  tab: string | null;
+}
+export interface BrowserPlaces {
+  browsers: BrowserPlace[];
+  /** Computers that are on but did not say which browsers they have: an older SpaleStudio there, or no answer. */
+  silent: Array<{ computer: string; why: 'old' | 'quiet' }>;
+}
+
+export interface SshConversationRun {
+  pid: number;
+  conversation: string;
+  cwd: string;
+  started: number;
 }
 
 export interface TerminalSession {
@@ -228,7 +270,7 @@ export interface TerminalSession {
   chatOwned?: boolean;
   guiMode?: boolean;
   chatDeck?: number;
-  ssh?: { computer: string; cli?: string };
+  ssh?: SshTilePlace;
   /** The ssh the person typed by hand in this terminal, to a computer that is not saved: how it got there. */
   sshTyped?: SshTypedReach;
   resourceProvider?: string;
@@ -674,7 +716,7 @@ export interface SpvTerminalConfig {
   permission?: 'edits' | 'auto';
   guiMode?: boolean;
   chatDeck?: number;
-  ssh?: { computer: string; cli?: string };
+  ssh?: SshTilePlace;
   sshTyped?: SshTypedReach;
   historyKey?: string;
   archiveId?: string;
@@ -1532,6 +1574,16 @@ export interface IpcApi extends WorkflowAuthorityBridge {
   terminalSshTyped?: (id: string) => Promise<boolean>;
   /** How the terminal's own ssh got to its computer, to open the same ssh again after a restart. Nothing secret. */
   terminalSshReach?: (id: string) => Promise<SshTypedReach | null>;
+  /** The Claude Code sessions running on the computer a terminal's ssh is on; `computer` is null when it is not saved here. */
+  terminalSshConversations?: (id: string, computer: SshReach | null, keyFile: string) => Promise<SshConversationRun[]>;
+  /** Which browser is which, on every computer of this person: with `others` those are asked, which takes seconds. */
+  browserPlaces?: (others: boolean) => Promise<BrowserPlaces>;
+  /** The saved computers, what each is doing now and the SpaleSpaces open there. `again` also asks the ones left alone after they said no. */
+  otherSpaces?: (again: boolean) => Promise<{ computers: OtherComputer[] }>;
+  /** The browsers of this computer alone, as another SpaleStudio of this person is told them. */
+  ownBrowsers?: () => Promise<{ computer: string; browsers: Array<Pick<BrowserPlace, 'device' | 'browser' | 'profile' | 'tab'>> }>;
+  /** One of those conversations, a page at a time: an empty cursor, or one that starts with `+`, first brings what was said since. */
+  terminalSshConversationRead?: (id: string, computer: SshReach | null, keyFile: string, conversation: string, cursor: string) => Promise<ProviderHistoryResult>;
   /** Who a typed ssh password is kept for after a restart (`me@lab-pc`); the passwords never leave the native side. */
   sshTypedKept?: () => Promise<string[]>;
   sshTypedForget?: () => Promise<boolean>;
@@ -1806,7 +1858,7 @@ export interface IpcApi extends WorkflowAuthorityBridge {
   externalAgentRevoke?: (id: string) => Promise<{ ok: boolean; error?: string }>;
   swarmPermissionsGet?: () => Promise<SwarmPermissionSnapshot>;
   swarmPermissionsSet?: (key: string, value: string, revision: number) => Promise<SwarmPermissionResult>;
-  swarmPermissionsDecide?: (id: string, allow: boolean, remember?: boolean) => Promise<SwarmPermissionResult>;
+  swarmPermissionsDecide?: (id: string, allow: boolean, scope?: boolean | 'once' | 'session' | 'always') => Promise<SwarmPermissionResult>;
   onSwarmPermissionsChanged?: (cb: (snapshot: SwarmPermissionSnapshot) => void) => () => void;
   agentSecretPending?: () => Promise<AgentSecretSnapshot>;
   agentSecretAnswer?: (id: string, answer: AgentSecretAnswer) => Promise<AgentSecretResult>;

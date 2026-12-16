@@ -58,6 +58,8 @@ export interface RemoteSession {
   question: string | null;
   questionDetail: string | null;
   choices: string[];
+  /** What the agent wrote under each of them, '' where nothing; empty when it wrote nothing at all. */
+  choiceNotes: string[];
   createdAt: string;
 }
 

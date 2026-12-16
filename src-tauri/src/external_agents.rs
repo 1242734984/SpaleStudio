@@ -1001,7 +1001,7 @@ mod native_round_trip {
         ];
         assert!(!run(&args).0, "pending caller cannot send");
         assert_eq!(
-            crate::swarm_permissions::decide_remembered(&id, true, true)["ok"],
+            crate::swarm_permissions::decide_remembered(&id, true, crate::swarm_permissions::Scope::Session)["ok"],
             true
         );
         assert!(run(&args).0);

@@ -13,6 +13,7 @@ import { ensureStageStyles } from './workspace-stage-styles';
 import { NameTaken } from '../common/NameTaken';
 import { useAgentAvailability } from './use-agent-availability';
 import { SPACE_PRESETS, applyPreset, type SpacePresetId } from './space-presets';
+import { SHELL_DIGITS_MOST, SHELL_SIZES, isShellSize, shellCount } from '../../lib/shell-count';
 import {
   buildLaunchSummary, numberWord, shortCommand, summaryText,
   type SummaryPart,
@@ -68,9 +69,8 @@ export interface WorkspaceSetupWizardProps {
 }
 
 
-const TILE_COUNTS = [1, 2, 4, 6, 8, 10, 12];
-const CUSTOM_MIN = 1;
-const CUSTOM_MAX = 24;
+/** A small picture of a larger grid than this shows nothing more. */
+const MINI_MOST = 30;
 
 function basename(p: string): string {
   if (!p) return '';
@@ -78,8 +78,9 @@ function basename(p: string): string {
   return parts[parts.length - 1] || p;
 }
 
-const MiniGrid: React.FC<{ count: number; dashed?: boolean }> = ({ count, dashed }) => {
-  const { cols, rows } = gridShape(Math.max(1, count));
+const MiniGrid: React.FC<{ count: number; dashed?: boolean }> = ({ count: wanted, dashed }) => {
+  const count = Math.min(MINI_MOST, Math.max(1, wanted));
+  const { cols, rows } = gridShape(count);
   const total = cols * rows;
   return (
     <span
@@ -163,8 +164,8 @@ export const WorkspaceSetupWizard: React.FC<WorkspaceSetupWizardProps> = ({
 
   const [presetId, setPresetId] = useState<SpacePresetId | null>(null);
   const [reviewer, setReviewer] = useState(false);
-  const [customOpen, setCustomOpen] = useState(!TILE_COUNTS.includes(count));
-  const customActive = customOpen || !TILE_COUNTS.includes(count);
+  const [customOpen, setCustomOpen] = useState(!isShellSize(count));
+  const customActive = customOpen || !isShellSize(count);
 
   const countRef = useRef(count);
   useEffect(() => { countRef.current = count; }, [count]);
@@ -187,8 +188,8 @@ export const WorkspaceSetupWizard: React.FC<WorkspaceSetupWizardProps> = ({
   };
 
   const commitCustom = (n: number) => {
-    const clamped = Math.max(CUSTOM_MIN, Math.min(CUSTOM_MAX, Math.floor(n)));
-    if (Number.isFinite(clamped)) changeLayout(clamped);
+    const clamped = shellCount(n);
+    if (clamped !== null) changeLayout(clamped);
   };
 
   const takePreset = (id: SpacePresetId) => {
@@ -421,6 +422,7 @@ export const WorkspaceSetupWizard: React.FC<WorkspaceSetupWizardProps> = ({
 
                 <AgentAllocator
                   terminals={count}
+                  onTerminalsChange={changeLayout}
                   allocation={allocation}
                   onChange={changeAllocation}
                   customCommands={customCommands}
@@ -589,7 +591,7 @@ export const WorkspaceSetupWizard: React.FC<WorkspaceSetupWizardProps> = ({
                 <div className="stg-sec">
                   <span className="stg-label">How many shells</span>
                   <div className="stg-tiles" role="radiogroup" aria-label="Shell layout">
-                    {TILE_COUNTS.map((n) => {
+                    {SHELL_SIZES.map((n) => {
                       const on = n === count && !customActive;
                       return (
                         <button
@@ -614,21 +616,21 @@ export const WorkspaceSetupWizard: React.FC<WorkspaceSetupWizardProps> = ({
                       aria-label="Any number of shells"
                       onClick={() => {
                         setCustomOpen(true);
-                        if (TILE_COUNTS.includes(count)) commitCustom(count === CUSTOM_MAX ? count : count + 1);
+                        if (isShellSize(count)) commitCustom(count + 1);
                       }}
                     >
-                      <MiniGrid count={6} dashed />
-                      <span className="stg-n">N</span>
+                      <MiniGrid count={customActive ? count : 5} dashed={!customActive} />
+                      <span className="stg-n is-word">Custom</span>
                     </button>
                   </div>
                   {customActive && (
                     <div className="stg-count-row">
-                      <span>How many? ({CUSTOM_MIN}–{CUSTOM_MAX})</span>
+                      <span>How many? Any number you like</span>
                       <span className="stg-step" style={{ marginLeft: 'auto' }}>
                         <button
                           type="button"
                           onClick={() => commitCustom(countRef.current - 1)}
-                          disabled={count <= CUSTOM_MIN}
+                          disabled={count <= 1}
                           aria-label="One fewer shell"
                         >
                           −
@@ -637,8 +639,8 @@ export const WorkspaceSetupWizard: React.FC<WorkspaceSetupWizardProps> = ({
                           className="stg-count-input"
                           type="number"
                           inputMode="numeric"
-                          min={CUSTOM_MIN}
-                          max={CUSTOM_MAX}
+                          min={1}
+                          max={SHELL_DIGITS_MOST}
                           value={count}
                           onChange={(e) => {
                             const raw = e.target.value;
@@ -651,7 +653,7 @@ export const WorkspaceSetupWizard: React.FC<WorkspaceSetupWizardProps> = ({
                         <button
                           type="button"
                           onClick={() => commitCustom(countRef.current + 1)}
-                          disabled={count >= CUSTOM_MAX}
+                          disabled={count >= SHELL_DIGITS_MOST}
                           aria-label="One more shell"
                         >
                           +
@@ -713,7 +715,7 @@ export const WorkspaceSetupWizard: React.FC<WorkspaceSetupWizardProps> = ({
                 ) : (
                   <>{' '}Choose a folder and every shell will open there.</>
                 )}
-                {' '}Pick <b>N</b> for any count up to {CUSTOM_MAX}.
+                {' '}Pick <b>Custom</b> for any other number.
               </p>
             )}
             </>)}

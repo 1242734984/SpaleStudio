@@ -11,6 +11,7 @@ import { useDestinationStore } from '../../stores/destination-store';
 import { usePresence } from '../../hooks/usePresence';
 import { Mark as HomeMark } from './home-marks';
 import { currentPlace, type Place } from './places';
+import { toggleFullScreen } from '../../lib/full-screen';
 
 
 const STYLE_ID = 'spale-navigate-styles';
@@ -143,7 +144,7 @@ export const NavigateMenu: React.FC = () => {
             </button>
           ))}
           <div className="nav-rule" />
-          <button type="button" role="menuitem" className="nav-item" style={{ '--i': items.length } as React.CSSProperties} onClick={go(() => { void window.spalestudio.toggleFullscreen?.(); })}>
+          <button type="button" role="menuitem" className="nav-item" style={{ '--i': items.length } as React.CSSProperties} onClick={go(() => { void toggleFullScreen(); })}>
             <span className="nav-mark">{Mark.fullscreen}</span><span>Toggle fullscreen</span>
             <span className="nav-keys">F11</span>
           </button>

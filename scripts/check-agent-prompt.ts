@@ -107,7 +107,7 @@ const MCP_SELECTOR_COLLAPSED =
   + '❯ContinuewithoutusingthisMCPserverEntertoconfirm·Esctocancel';
 
 async function main() {
-const { parseAgentPrompt, pickAutoAcceptOption, isNegativeOption, permissionMenuMarker, promptForTail, FOLDER_TRUST_QUESTION } =
+const { parseAgentPrompt, pickAutoAcceptOption, isNegativeOption, permissionMenuMarker, promptForTail, claudeQuestion, FOLDER_TRUST_QUESTION } =
   await import('../src/shared/agent-prompt');
 const { permissionPatternFor } = await import('../src/shared/agent-clis');
 const { readFileSync } = await import('node:fs');
@@ -289,7 +289,8 @@ function check(name: string, ok: boolean, detail?: unknown): void {
 
   const monitor = readFileSync(join(__dirname, '..', 'src', 'renderer', 'hooks', 'useAgentMonitor.ts'), 'utf8');
   check('the monitor asks promptForTail and nothing else',
-    /const prompt = promptForTail\(permissionScreen\(id\) \?\? accumulated, cliOf\(id\)\);/.test(monitor)
+    /const screen = permissionScreen\(id\) \?\? accumulated;/.test(monitor)
+    && /const prompt = permits \? promptForTail\(screen, cliOf\(id\)\) : claudeQuestion\(screen\);/.test(monitor)
     && !monitor.includes('parseAgentPrompt('));
   check('...and exactly one notification carries the prompt',
     monitor.split('extra: { prompt').length === 2);
@@ -374,6 +375,29 @@ Press enter to confirm or esc to cancel`;
   check('...and takes nothing from its paragraph for the action', t?.detail === undefined, t?.detail);
   const later = promptForTail(`${wrapped}\n\nBash command\n  npm test\nDo you want to proceed?\n❯ 1. Yes\n  2. No`, 'claude');
   check('a later permission keeps its own question', later?.question === 'Do you want to proceed?', later?.question);
+}
+
+{
+  // Claude Code's own questions, as 2.1.348 draws them: each choice with its explanation under it, wrapped by width.
+  const A = '1a2b3c4d-0000-4000-8000-00000000000a', B = '1a2b3c4d-0000-4000-8000-00000000000b';
+  const wide = [
+    '❯ which browser?', '', '─'.repeat(110), '  Ask · Browser', '', '  Which browser should I open the page in?',
+    '  ❯ 1. Browser 1', `       Windows (${A})`, '    2. Browser 2', `       Windows (${B})`,
+    '    3. Open a confirmation screen in every connected Chrome extension and let me select the right one there.  ',
+    "       A 'Connect' button appears in each browser; click it in the right one.", '    4. Type something else',
+    '', '  ↑/↓ to navigate · enter to select · esc to cancel',
+  ].join('\n');
+  const narrow = wide.replace('every connected Chrome extension and let me', 'every connected Chrome\n       extension and let me')
+    .replace('click it in the right one.', 'click it in  \n       the right one.').replace('─'.repeat(110), '─'.repeat(64));
+  for (const [name, screen] of [['wide', wide], ['narrow', narrow]] as const) {
+    const asked = promptForTail(screen, 'claude');
+    check(`${name}: a question of Claude Code is read with its four choices`, asked?.question === 'Which browser should I open the page in?' && asked.options.length === 4, asked);
+    check(`${name}: the explanation under a choice is its own, so the browser's id is found`, asked?.options[0].label === 'Browser 1' && asked.options[0].description === `Windows (${A})` && asked.options[1].description === `Windows (${B})`, asked?.options);
+    check(`${name}: a choice that goes over the line is one choice`, asked?.options[2].label.endsWith('select the right one there.') && asked.options[2].description === "A 'Connect' button appears in each browser; click it in the right one.", asked?.options[2]);
+    check(`${name}: one key answers, and the last choice asks for words`, asked?.options.map((option) => option.keys).join() === '1,2,3,4' && asked.options[3].typed === true && !asked.options[0].typed, asked?.options);
+  }
+  check('a question with answers to tick is not answered with one key', claudeQuestion(wide.replace('enter to select', 'space to toggle · enter to confirm').replace('❯ 1. Browser 1', '❯ 1. [ ] Browser 1').replace('2. Browser 2', '2. [ ] Browser 2')) === null);
+  check('another menu with the same line under it is not a question', !claudeQuestion('  Select model\n  ❯ 1. Default\n    2. Opus\n\n  ↑/↓ to navigate · enter to select · esc to cancel'));
 }
 
   console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`);

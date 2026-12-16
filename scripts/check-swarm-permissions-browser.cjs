@@ -83,11 +83,11 @@ async function shot(name){await delay(250);const r=await client.call('Page.captu
  await client.eval('f.requests=[];f.emit();f.externalRequest()');await until('!!document.querySelector(".swperm-remember")');
  await client.call('Emulation.setDeviceMetricsOverride',{width:1100,height:900,deviceScaleFactor:1,mobile:false});
  await shot('external-dialog');
- await check('external popup identifies the terminal, target and workspace with Yes/No','document.querySelector(".swperm-dialog").innerText.includes("Outside Codex") && document.querySelector(".swperm-dialog").innerText.includes("Example workspace") && document.querySelector(".swperm-approve").textContent.trim()==="Yes" && document.querySelector(".swperm-deny").textContent.trim()==="No"');
+ await check('external popup identifies the terminal, target and workspace with Allow and Don’t allow','document.querySelector(".swperm-dialog").innerText.includes("Outside Codex") && document.querySelector(".swperm-dialog").innerText.includes("Example workspace") && document.querySelector(".swperm-approve").textContent.trim()==="Allow" && document.querySelector(".swperm-deny").textContent.trim()==="Don’t allow"');
  await check('popup is centered on both axes','(()=>{const r=document.querySelector(".swperm-dialog").getBoundingClientRect();return Math.abs(r.x+r.width/2-innerWidth/2)<2 && Math.abs(r.y+r.height/2-innerHeight/2)<2})()');
  await check('remember is never preselected','!document.querySelector(".swperm-remember input").checked');
  await click('.swperm-remember input');await click('.swperm-approve');
- await check('checked Yes explicitly saves this session choice','f.decisions.at(-1).allow===true && f.decisions.at(-1).remember===true');
+ await check('checked Allow explicitly saves this session choice','f.decisions.at(-1).allow===true && f.decisions.at(-1).remember===true');
  await client.eval('f.externalRequest()');await until('!!document.querySelector(".swperm-remember")');
  await check('the next connection starts with an unchecked choice','!document.querySelector(".swperm-remember input").checked');
  await click('.swperm-remember input');await click('.swperm-deny');

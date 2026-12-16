@@ -879,7 +879,6 @@ body[data-sidebar-resizing] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sb-sub-item:has(.sb-sub-title) .sb-sub-label { flex: 0 1 auto; max-width: 55%; }
 .sb-sub-item:has(.sb-sub-ssh) .sb-sub-label { flex: 0 1 auto; }
 .sb-sub-ssh {
   flex: none;
@@ -890,15 +889,26 @@ body[data-sidebar-resizing] {
   color: var(--info);
 }
 .sb-sub-item:has(.sb-sub-ssh):not(:has(.sb-sub-title))::after { content: ''; flex: 1; }
-.sb-sub-row:has(.sb-sub-close) .sb-sub-item:has(.sb-sub-title) { padding-right: 8px; }
-.sb-sub-row:has(.sb-sub-close):hover .sb-sub-item:has(.sb-sub-title),
-.sb-sub-row:has(.sb-sub-close):focus-within .sb-sub-item:has(.sb-sub-title) { padding-right: 26px; }
+/* With a conversation in it a row is read as one piece of text: the name, then the title, which goes on under the
+   name when the line is full. It is never cut short with dots, and pointing at it moves nothing. */
+.sb-sub-item:has(.sb-sub-title), .sb-sub-row:has(.sb-sub-close) .sb-sub-item:has(.sb-sub-title) {
+  position: relative;
+  display: block;
+  height: auto;
+  min-height: 28px;
+  padding: 6px 8px 7px 32px;
+  line-height: 15px;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.sb-sub-item:has(.sb-sub-title):has(.sb-sub-state) { padding-right: 20px; }
+.sb-sub-item:has(.sb-sub-title) .sb-sub-mark { position: absolute; left: 10px; top: 7px; }
+.sb-sub-item:has(.sb-sub-title) .sb-sub-state { position: absolute; right: 8px; top: 11px; }
+.sb-sub-item:has(.sb-sub-title) .sb-sub-label { overflow: visible; white-space: normal; margin-right: 6px; color: var(--text-secondary); }
+.sb-sub-item:has(.sb-sub-title):is(:hover, .is-active, .is-focused) .sb-sub-label { color: var(--text-primary); }
+.sb-sub-item:has(.sb-sub-title) .sb-sub-ssh { margin: 0 6px 0 0; }
+.sb-sub-row:has(.sb-sub-title) .sb-sub-close { top: 5px; background: var(--bg-raised); }
 .sb-sub-title {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 11px;
   font-weight: 400;
   letter-spacing: 0;

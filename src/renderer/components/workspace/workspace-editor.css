@@ -93,10 +93,11 @@
 .wed-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
 .wed-btn:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 2px var(--bg-active); }
 
-.wed-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; }
+.wed-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
 .wed-tile.stg-tile { width: auto; height: 46px; gap: 5px; }
 .wed-tile .stg-mini { width: 24px; height: 15px; gap: 2px; }
 .wed-tile .stg-n { font-size: 11.5px; }
+.wed-tile .stg-n.is-word { font-size: 11px; }
 .wed-count { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-tertiary); }
 
 .wed-seg { display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-md); background: var(--bg-primary); border: 1px solid var(--border-primary); }

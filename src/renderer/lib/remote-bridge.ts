@@ -34,6 +34,8 @@ export const BRIDGE_READS: ReadonlySet<string> = new Set([
   // The app and the computer it runs on.
   'getSettings', 'getHomePath', 'getPlaces', 'networkGetMode', 'gameModeGet', 'extensionsList',
   'toolchainDetectAll', 'terminalDetectShells', 'agentHooksList', 'resourceSnapshot',
+  // Which browser is which, on this computer and on the others.
+  'ownBrowsers', 'browserPlaces',
   // Projects and their workspaces.
   'projectGetRecent', 'workspaceList', 'workspacePresets', 'workspaceWindows', 'workspaceGetLast',
   // Terminals and agents, as the native side sees them.

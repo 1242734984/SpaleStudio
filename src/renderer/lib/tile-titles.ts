@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { TerminalSession } from '../../shared/types';
 import { injectedOnly } from '../components/terminal/tile-chat-items';
 import { terminalArchiveId } from './terminal-io';
+import { useRemotePastStore } from './remote-past';
 import { seedTileConversation, subscribeTileConversations, tileConversation, tileTurnEndedAt, tileTurnRunning, watchTileConversations } from './tile-conversation';
 
 
@@ -36,6 +37,17 @@ function unwrapped(raw: string): string {
 export function shownTitle(raw: unknown): string {
   const text = unwrapped(typeof raw === 'string' ? raw : '').replace(/\s+/g, ' ').trim();
   return text.length > MAX_SHOWN ? `${text.slice(0, MAX_SHOWN - 1).trimEnd()}…` : text;
+}
+
+/** Room for two lines of the sidebar at its usual width. */
+const MAX_SIDEBAR = 50;
+/** A title as the sidebar writes it: whole, over two lines if it must; a longer one ends at a word, with no dots. */
+export function sidebarTitle(raw: unknown): string {
+  const text = unwrapped(typeof raw === 'string' ? raw : '').replace(/\s+/g, ' ').trim();
+  if (text.length <= MAX_SIDEBAR) return text;
+  const cut = text.slice(0, MAX_SIDEBAR + 1);
+  const word = cut.lastIndexOf(' ');
+  return (word > MAX_SIDEBAR / 2 ? cut.slice(0, word) : text.slice(0, MAX_SIDEBAR)).replace(/[\s.,:;!?…·–—-]+$/, '');
 }
 
 type Said = { role: string; text: string };
@@ -144,7 +156,12 @@ async function read(provider: string, cwd: string, nativeId: string): Promise<vo
 }
 
 
+/** The first exchange of a conversation that is on another computer: it cannot be read from here to name it. */
+const opened = new Map<string, { user: string; reply: string }>();
+
 async function exchangeOf(provider: string, nativeId: string): Promise<{ user: string; reply: string } | null> {
+  const there = opened.get(keyOf(provider, nativeId));
+  if (there) return there;
   const said: Said[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < 4; page++) {
@@ -237,6 +254,22 @@ export function followTitle(provider: string, cwd: string, nativeId: string, rep
   state.timer = setTimeout(go, named ? 0 : TITLE_TIMING.retry[state.tries]);
 }
 
+/** Names a conversation that another computer holds, from what was brought of it. */
+export function nameRemoteConversation(provider: string, nativeId: string, title: string, messages: readonly Said[]): void {
+  const exchange = openingExchange(messages);
+  setFirst(provider, nativeId, title || exchange?.user || messages.find((message) => message.role === 'user' && !injectedOnly(message.text))?.text);
+  if (exchange) {
+    const key = keyOf(provider, nativeId);
+    opened.set(key, exchange);
+    if (opened.size > KEEP) opened.delete(opened.keys().next().value!);
+    writeLater(provider, nativeId);
+  }
+  flush();
+}
+
+/** Whether a conversation has the title that was written for it, not only its first words. */
+export const conversationIsNamed = (provider: string, nativeId: string): boolean => written.has(keyOf(provider, nativeId));
+
 export function conversationTitle(provider: string, nativeId: string | null | undefined): string {
   if (!nativeId) return '';
   const key = keyOf(provider, nativeId);
@@ -287,6 +320,7 @@ export function useTileTitle(session: Titled | null | undefined): string {
     });
   }, [named, id, archive, provider, cwd, nativeId]);
 
-  const title = () => conversationTitle(provider, nativeId);
+  const remote = useRemotePastStore((state) => state.byId[id]?.conversation);
+  const title = () => (remote ? conversationTitle('claude', remote) : conversationTitle(provider, nativeId));
   return useSyncExternalStore(subscribeTileTitles, title, title);
 }

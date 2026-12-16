@@ -1,0 +1,22 @@
+/* A browser as an answer: its mark, its name, the computer it is on, and the page in front in it. */
+.browser-mark { flex: none; display: block; }
+.browser-mark--any { color: var(--text-tertiary); }
+.browser-answer { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
+.browser-answer-name { flex: none; max-width: 100%; font-weight: 600; overflow-wrap: anywhere; }
+.browser-answer-name small { margin-left: 6px; font-size: 11px; font-weight: 400; color: var(--text-tertiary); }
+.browser-answer-computer {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 19px; box-sizing: border-box; padding: 0 7px;
+  border: 1px solid var(--border-primary); border-radius: 999px; background: var(--bg-primary);
+  font-size: 11px; line-height: 1; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.browser-answer-computer.is-here { border-color: rgba(var(--accent-rgb), 0.4); background: rgba(var(--accent-rgb), 0.12); color: var(--text-accent); }
+/* Beside the name where there is room for a good part of it, else on a line of its own. */
+.browser-answer-tab { flex: 1 1 150px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: 12px; }
+.browser-answer-tab--note { color: var(--text-tertiary); font-size: 11.5px; }
+.browser-answer-wait {
+  flex: 1 1 150px; max-width: 210px; height: 8px; border-radius: 4px;
+  background: linear-gradient(90deg, var(--bg-hover) 25%, rgba(var(--line-rgb, 255, 255, 255), 0.14) 50%, var(--bg-hover) 75%) 0 0 / 300% 100%;
+  animation: browser-answer-wait 1.4s linear infinite;
+}
+@keyframes browser-answer-wait { from { background-position: 150% 0; } to { background-position: -150% 0; } }
+@media (prefers-reduced-motion: reduce) { .browser-answer-wait { animation: none; } }

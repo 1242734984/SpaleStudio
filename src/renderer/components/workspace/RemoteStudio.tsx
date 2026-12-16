@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { AppWindow, MessagesSquare, Monitor, Pause, Play, Plus, RefreshCw, Send, SquareTerminal, Users, X } from 'lucide-react';
 import type { SshComputer } from '../../lib/ssh-computers';
+import type { OtherSpace } from '../../../shared/types';
 import { Terminal } from '@xterm/xterm';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { useSettingsStore } from '../../stores/settings-store';
@@ -11,11 +12,18 @@ import { PTY_HOST } from '../../lib/pty-host';
 import { RemotePrograms, RemoteScreen } from './RemoteDesk';
 import './remote-studio.css';
 
-interface RemoteStudioState { computer: SshComputer | null; open: (computer: SshComputer) => void; close: () => void }
+interface RemoteStudioState {
+  computer: SshComputer | null;
+  /** The SpaleSpace there that was pressed: the list starts with its terminals alone. */
+  space: OtherSpace | null;
+  open: (computer: SshComputer, space?: OtherSpace) => void;
+  close: () => void;
+}
 export const useRemoteStudio = create<RemoteStudioState>((set) => ({
   computer: null,
-  open: (computer) => set({ computer }),
-  close: () => set({ computer: null }),
+  space: null,
+  open: (computer, space) => set({ computer, space: space ?? null }),
+  close: () => set({ computer: null, space: null }),
 }));
 
 interface ScreenEvent { kind: 'terminal' | 'terminal-data'; sessionId: string; screen?: string; data?: string; cols?: number; rows?: number }
@@ -45,15 +53,17 @@ type Call = (method: string, params?: Record<string, unknown>) => Promise<any>;
 
 export const RemoteStudio: React.FC = () => {
   const computer = useRemoteStudio((state) => state.computer);
+  const space = useRemoteStudio((state) => state.space);
   if (!computer) return null;
-  return <RemoteStudioWindow key={computer.id} computer={computer} />;
+  return <RemoteStudioWindow key={`${computer.id} ${space?.id ?? ''}`} computer={computer} from={space} />;
 };
 
-const RemoteStudioWindow: React.FC<{ computer: SshComputer }> = ({ computer }) => {
+const RemoteStudioWindow: React.FC<{ computer: SshComputer; from: OtherSpace | null }> = ({ computer, from }) => {
   const close = useRemoteStudio((state) => state.close);
   const [phase, setPhase] = useState<'connecting' | 'ready' | 'failed'>('connecting');
   const [error, setError] = useState('');
-  const [tab, setTab] = useState<Tab>('swarms');
+  const [tab, setTab] = useState<Tab>(from?.terminals.length ? 'terminals' : 'swarms');
+  const [space, setSpace] = useState<OtherSpace | null>(from?.terminals.length ? from : null);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [terminals, setTerminals] = useState<TerminalRow[] | null>(null);
   const [selected, setSelected] = useState<Selected | null>(null);
@@ -119,6 +129,14 @@ const RemoteStudioWindow: React.FC<{ computer: SshComputer }> = ({ computer }) =
   const pick = (next: Selected) => { setError(''); setSelected(next); };
   const run = async (fn: () => Promise<unknown>) => { setError(''); try { await fn(); await readDetail(); await readOverview(); } catch (failure) { setError(reason(failure)); } };
   const made = async (kind: 'swarm' | 'chat', id: string) => { await readOverview(); setTab(kind === 'swarm' ? 'swarms' : 'chats'); pick({ kind, id }); };
+  const shown = space && terminals ? terminals.filter((t) => space.terminals.includes(t.id)) : terminals;
+  const first = space && shown?.[0];
+  const firstPicked = useRef(false);
+  useEffect(() => {
+    if (!first || firstPicked.current) return;
+    firstPicked.current = true;
+    pick({ kind: 'terminal', id: first.id, name: first.name || 'Terminal', cliId: first.cliId ?? undefined });
+  }, [first]);
   const isOn = (kind: string, id: string) => selected?.kind === kind && selected.id === id;
   const deskOn = (what: 'programs' | 'screen') => selected?.kind === 'desk' && selected.what === what;
 
@@ -144,6 +162,12 @@ const RemoteStudioWindow: React.FC<{ computer: SshComputer }> = ({ computer }) =
                 <Plus size={13} />{tab === 'swarms' ? 'New Swarm' : 'New chat'} on {computer.name}
               </button>
             )}
+            {tab === 'terminals' && space && (
+              <div className="rst-space">
+                <b title={space.name}>{space.name}</b>
+                <button type="button" onClick={() => setSpace(null)}>All terminals</button>
+              </div>
+            )}
             <ul className="rst-list">
               {!overview && phase === 'ready' && <li className="rst-quiet">Reading…</li>}
               {overview && tab === 'swarms' && (overview.swarms.length ? overview.swarms.map((s) => (
@@ -154,7 +178,7 @@ const RemoteStudioWindow: React.FC<{ computer: SshComputer }> = ({ computer }) =
                 <li key={c.id}><button type="button" className={isOn('chat', c.id) ? 'is-on' : ''} onClick={() => pick({ kind: 'chat', id: c.id })}>
                   <b>{c.title || 'Chat'}</b><i>{[c.provider, c.status].filter(Boolean).join(' · ')}</i></button></li>
               )) : <li className="rst-quiet">No chat on {computer.name}.</li>)}
-              {terminals && tab === 'terminals' && (terminals.length ? terminals.map((t) => (
+              {shown && tab === 'terminals' && (shown.length ? shown.map((t) => (
                 <li key={t.id}><button type="button" className={isOn('terminal', t.id) ? 'is-on' : ''} onClick={() => pick({ kind: 'terminal', id: t.id, name: t.name || 'Terminal', cliId: t.cliId ?? undefined })}>
                   <b>{t.name || 'Terminal'}</b><i>{[t.cliId ?? t.type, t.isActive ? 'running' : 'ended'].filter(Boolean).join(' · ')}</i></button></li>
               )) : <li className="rst-quiet">No terminal open on {computer.name}.</li>)}
