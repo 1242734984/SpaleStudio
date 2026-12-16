@@ -1,4 +1,5 @@
 import type { CustomCommand } from '../components/workspace/AgentAllocator';
+import { POWERSHELL_BUCKET } from './powershell';
 
 export const CUSTOM_PREFIX = 'custom:';
 
@@ -7,6 +8,8 @@ export interface LiveShell {
   cliId?: string;
   ssh?: { computer: string; cli: string };
   command?: string;
+  /** A PowerShell terminal, where a plain one is another shell or this one was asked for by name. */
+  powershell?: boolean;
 }
 
 export const PLAIN_BUCKET = '__plain__';
@@ -40,7 +43,7 @@ export function bucketOfShell(shell: LiveShell, rows: CustomCommand[]): string {
   }
   if (shell.cliId) return shell.cliId;
   const command = shell.command?.trim();
-  if (!command) return PLAIN_BUCKET;
+  if (!command) return shell.powershell ? POWERSHELL_BUCKET : PLAIN_BUCKET;
   const row = rows.find((r) => !r.ssh && r.command.trim() === command);
   return row ? row.id : `gone:command:${command}`;
 }

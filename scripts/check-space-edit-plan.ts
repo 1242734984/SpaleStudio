@@ -1,5 +1,7 @@
 async function main() {
 const { planSpaceEdit, bucketOfShell, PLAIN_BUCKET, CUSTOM_PREFIX } = await import('../src/renderer/lib/space-edit-plan');
+const { POWERSHELL_BUCKET, isPowerShell, pickPowerShell } = await import('../src/renderer/lib/powershell');
+const { spaceSetupPlan } = await import('../src/renderer/lib/space-setup-drafts');
 
 let failures = 0;
 function check(name: string, ok: boolean, detail?: unknown): void {
@@ -71,6 +73,26 @@ const EMPTY = row(9, '');
   check('a count left on a row that is gone asks for nothing', same(orphan, { close: [], open: [], plain: 0 }), orphan);
   const retyped = planSpaceEdit(live, 2, { 'custom:1': 1 }, [row(1, 'npm run build'), EMPTY]);
   check('a command retyped: the shell running the old one closes, the new one opens', same(retyped, { close: ['t1'], open: ['custom:1'], plain: 0 }), retyped);
+}
+
+{
+  const PS = POWERSHELL_BUCKET;
+  const found = (kind: string, isDefault = false) => ({ id: kind, name: kind, path: `C:\\x\\${kind}.exe`, kind, isDefault }) as never;
+  check('PowerShell is told by its program, wherever it is', ['powershell.exe', 'pwsh', 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', 'C:/WINDOWS/System32/WindowsPowerShell/v1.0/PowerShell.EXE'].every(isPowerShell));
+  check('other shells are not PowerShell', !['', undefined, 'cmd.exe', 'C:\\Tools\\powershell-notes\\bash.exe', 'C:\\tools\\mypwsh.exe'].some(isPowerShell));
+  check('the newest PowerShell opens, or the one that is the default shell', (pickPowerShell([found('powershell'), found('pwsh'), found('cmd', true)]) as { id?: string } | undefined)?.id === 'pwsh'
+    && (pickPowerShell([found('powershell', true), found('pwsh')]) as { id?: string } | undefined)?.id === 'powershell' && pickPowerShell([found('cmd', true)]) === undefined);
+
+  const live = [{ id: 't1', cliId: 'claude' }, { id: 't2', powershell: true }, { id: 't3' }];
+  check('a PowerShell terminal has a row of its own, and a command in one is still that command', bucketOfShell(live[1], [EMPTY]) === PS && bucketOfShell({ id: 'a', powershell: true, command: 'npm run dev' }, [row(1, 'npm run dev')]) === 'custom:1');
+  const as = planSpaceEdit(live, 3, { claude: 1, [PS]: 1 }, [EMPTY]);
+  check('a Space with PowerShell in it stays as it is', same(as, { close: [], open: [], plain: 0 }), as);
+  const more = planSpaceEdit(live, 4, { claude: 1, [PS]: 3 }, [EMPTY]);
+  check('two more: the plain shell goes, the PowerShell one stays', same(more, { close: ['t3'], open: [PS, PS], plain: 0 }), more);
+  const less = planSpaceEdit(live, 3, { claude: 1 }, [EMPTY]);
+  check('none: it closes, and its place becomes plain', same(less, { close: ['t2'], open: [], plain: 1 }), less);
+  const setup = spaceSetupPlan({ layout: 4, allocation: { claude: 1, [PS]: 2 }, customCommands: [EMPTY] } as never, () => 'Claude');
+  check('a setup put aside says so in its row', setup === '1 Claude · 2 PowerShell · 1 shell', setup);
 }
 
 console.log(failures ? `\n${failures} failed` : '\nall checks passed');

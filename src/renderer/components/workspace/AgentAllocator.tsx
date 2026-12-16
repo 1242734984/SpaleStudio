@@ -4,7 +4,7 @@ import { AGENT_CLIS, type AgentCli } from '../../../shared/agent-clis';
 import { installAgentCli } from '../../lib/install-agent-cli';
 import { useCliInstallStore } from '../../stores/cli-install-store';
 import { CliInstallProgress } from '../agents/CliInstallProgress';
-import { OpenMark, openMarkKind } from '../layout/open-marks';
+import { OpenMark, PowerShellMark, openMarkKind } from '../layout/open-marks';
 import { SshComputersSection } from './SshComputersSection';
 import { sshLine } from '../../stores/ssh-computers-store';
 import { SSH_PLAIN, type SshComputer } from '../../lib/ssh-computers';
@@ -12,6 +12,8 @@ import { CliName } from '../agents/CliName';
 import { cliDisplayName, useCliNames } from '../../lib/cli-names';
 import { ensureStageStyles } from './workspace-stage-styles';
 import { CUSTOM_PREFIX } from '../../lib/space-edit-plan';
+import { POWERSHELL_BUCKET, pickPowerShell } from '../../lib/powershell';
+import { detectShellsOnce } from '../../lib/detected-shells';
 import { SHELL_DIGITS_MOST, allocated as sumAllocation, oneFewer, oneMore, type ShellChange } from '../../lib/shell-count';
 
 
@@ -197,6 +199,13 @@ export const AgentAllocator: React.FC<AgentAllocatorProps> = ({
   useEffect(() => { ensureStageStyles(); }, []);
 
   const [showMore, setShowMore] = useState(false);
+  // Windows comes with one, so its row stands there at once: finding the shells may wait two seconds for WSL.
+  const [powerShell, setPowerShell] = useState(() => /Windows/i.test(navigator.userAgent));
+  useEffect(() => {
+    let here = true;
+    void detectShellsOnce().then((shells) => { if (here && shells.length > 0) setPowerShell(!!pickPowerShell(shells)); });
+    return () => { here = false; };
+  }, []);
   const installs = useCliInstallStore((s) => s.installs);
 
   const isMissing = (id: string) => available !== null && available[id] === false;
@@ -287,6 +296,10 @@ export const AgentAllocator: React.FC<AgentAllocatorProps> = ({
     onChange(builder(safeTerminals, distributableIds(customIds, available)));
   };
 
+  // One that is already in the Space keeps its row, also where PowerShell is no longer found.
+  const powerShellCount = allocation[POWERSHELL_BUCKET] ?? 0;
+  const hasPowerShell = powerShell || powerShellCount > 0;
+
   if (safeTerminals <= 0) {
     return (
       <p className="stg-empty">
@@ -370,8 +383,25 @@ export const AgentAllocator: React.FC<AgentAllocatorProps> = ({
       {customEnabled && (
         <div className="stg-own">
           <div className="stg-rule" />
-          <span className="stg-label">Your own commands</span>
+          <span className="stg-label">{hasPowerShell ? 'PowerShell and your own commands' : 'Your own commands'}</span>
           <div className="stg-roster">
+            {hasPowerShell && (
+              <div className={`stg-cust${powerShellCount > 0 ? ' is-used' : ''}`}>
+                <PowerShellMark size={17} className="stg-cust-ps" />
+                <span className="stg-cust-name"><span className="stg-cust-title">PowerShell</span></span>
+                <span className="stg-cust-what">A terminal, no agent</span>
+                <Stepper
+                  value={powerShellCount}
+                  max={safeTerminals}
+                  canIncrement={canIncrementAny && powerShell}
+                  free={!isFull}
+                  label="PowerShell"
+                  onDecrement={() => decrement(POWERSHELL_BUCKET)}
+                  onIncrement={() => increment(POWERSHELL_BUCKET)}
+                  onAll={() => fillAll(POWERSHELL_BUCKET)}
+                />
+              </div>
+            )}
             {ownRows.map((row, i) => {
               const count = allocation[row.id] ?? 0;
               const setCommand = (command: string) =>

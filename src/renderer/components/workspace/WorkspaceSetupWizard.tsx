@@ -6,6 +6,7 @@ import { useSshComputers } from '../../stores/ssh-computers-store';
 import { useSshPanelStore } from '../../stores/ssh-panel-store';
 import { SshSidePanel } from './SshSidePanel';
 import { SSH_PLAIN } from '../../lib/ssh-computers';
+import { POWERSHELL_BUCKET } from '../../lib/powershell';
 import { WorkspaceStage, type StageShell } from './WorkspaceStage';
 import { WorkspaceStartStep } from './WorkspaceStartStep';
 import { SpaceChooser } from './SpaceChooser';
@@ -214,7 +215,7 @@ export const WorkspaceSetupWizard: React.FC<WorkspaceSetupWizardProps> = ({
     const rows: Array<{
       id: string; label: string; title: string; count: number;
       cliId?: string; command: string; role?: string;
-      remote?: string;
+      remote?: string; powershell?: boolean;
     }> = [];
     for (const cli of AGENT_CLIS) {
       const n = allocation[cli.id] ?? 0;
@@ -223,6 +224,8 @@ export const WorkspaceSetupWizard: React.FC<WorkspaceSetupWizardProps> = ({
         rows.push({ id: cli.id, label: shown, title: shown, count: n, cliId: cli.id, command: AGENT_CMD[cli.id] });
       }
     }
+    const powershells = allocation[POWERSHELL_BUCKET] ?? 0;
+    if (powershells > 0) rows.push({ id: POWERSHELL_BUCKET, label: 'PowerShell', title: 'PowerShell', count: powershells, command: '', powershell: true });
     for (const row of customCommands ?? []) {
       const n = allocation[row.id] ?? 0;
       const text = row.command.trim();
@@ -250,7 +253,7 @@ export const WorkspaceSetupWizard: React.FC<WorkspaceSetupWizardProps> = ({
     return rows;
   }, [allocation, customCommands, names, computers]);
 
-  const cast = buckets.reduce((sum, b) => sum + (b.remote && !b.cliId ? 0 : b.count), 0);
+  const cast = buckets.reduce((sum, b) => sum + ((b.remote && !b.cliId) || b.powershell ? 0 : b.count), 0);
   const plain = Math.max(0, count - cast);
   const skippable = Object.entries(allocation).reduce((n, [bucket, k]) => {
     const cli = getAgentCli(bucket);
@@ -280,7 +283,7 @@ export const WorkspaceSetupWizard: React.FC<WorkspaceSetupWizardProps> = ({
     const named = new Map<string, number>();
     for (const b of buckets) {
       for (let i = 0; i < b.count && out.length < count; i++) {
-        const nth = b.remote && !b.cliId ? (named.get(b.title) ?? 0) + 1 : 0;
+        const nth = (b.remote && !b.cliId) || b.powershell ? (named.get(b.title) ?? 0) + 1 : 0;
         if (nth) named.set(b.title, nth);
         out.push({
           key: `${b.id}-${i}`,
@@ -288,6 +291,7 @@ export const WorkspaceSetupWizard: React.FC<WorkspaceSetupWizardProps> = ({
           title: nth > 1 ? `${b.title} ${nth}` : b.title,
           command: b.command,
           ...(b.remote ? { remote: b.remote } : {}),
+          ...(b.powershell ? { powershell: true } : {}),
           role: reviewer ? (out.length === 0 ? 'main' : out.length === 1 ? 'reviewer' : b.role) : b.role,
         });
       }

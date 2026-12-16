@@ -54,6 +54,7 @@ function load(rel) {
     if (id.endsWith('/tool-windows')) return load('src/renderer/lib/tool-windows.ts');
     if (id.endsWith('/space-stage-store')) return load('src/renderer/stores/space-stage-store.ts');
     if (id.endsWith('/space-setup-drafts')) return load('src/renderer/lib/space-setup-drafts.ts');
+    if (id === './shell-count' || id === './powershell') return load('src/renderer/lib/' + id.slice(2) + '.ts');
     if (id.endsWith('/wizard-drafts')) return load('src/renderer/lib/wizard-drafts.ts');
     if (id === './sidebar-rows') return load('src/renderer/stores/sidebar-rows.ts');
     if (id.endsWith('/swarm-popout-state')) return { swarmPoppedOutElsewhere: () => false, useSwarmPopoutStore: { getState: () => ({ popout: null, opening: false }), subscribe: () => () => {} } };

@@ -1,6 +1,7 @@
 import { clearDraft, loadDraft, saveDraft, SPACE_WIZARD_DRAFT_KEY } from './wizard-drafts';
 import type { SpaceSetupStage } from '../stores/space-stage-store';
 import { SHELL_DIGITS_MOST } from './shell-count';
+import { POWERSHELL_BUCKET } from './powershell';
 
 export type SpaceWizardStep = 'start' | 'open' | 'layout' | 'agents';
 export interface SpaceWizardDraft {
@@ -56,6 +57,7 @@ export function spaceSetupPlan(draft:SpaceWizardDraft,cliName:(id:string)=>strin
     const row=draft.customCommands.find(c=>c.id===bucket) as {ssh?:{cli?:string}}|undefined;
     if (row?.ssh) add(row.ssh.cli&&row.ssh.cli!=='terminal'?`${cliName(row.ssh.cli)} ssh`:'ssh shell',n);
     else if (row) add('command',n);
+    else if (bucket===POWERSHELL_BUCKET) add('PowerShell',n);
     else add(cliName(bucket),n);
   }
   if (draft.layout-used>0) add('shell',draft.layout-used);

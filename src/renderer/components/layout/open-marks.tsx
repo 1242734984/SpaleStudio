@@ -236,6 +236,15 @@ export const SshMark: React.FC<{ size?: number; className?: string }> = ({ size 
   </svg>
 );
 
+/** PowerShell: its slanted blue panel with the prompt in it, the same on light and dark. */
+export const PowerShellMark: React.FC<{ size?: number; className?: string }> = ({ size = 16, className }) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
+    <path d="M6.5 4.6 H21.1 L17.5 19.4 H2.9 Z" fill="#2f74c8" stroke="#2f74c8" strokeWidth={2} />
+    <path d="M8.3 8.2 L12.2 12 L7 15.8" stroke="#fff" strokeWidth={1.9} />
+    <path d="M12.4 15.8 H15.6" stroke="#fff" strokeWidth={1.9} />
+  </svg>
+);
+
 export const OPEN_MARK: Record<OpenItemKind, React.ReactNode> = {
   claude: <OpenMark kind="claude" />,
   codex: <OpenMark kind="codex" />,

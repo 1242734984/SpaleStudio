@@ -4628,6 +4628,23 @@ http.createServer((req,res)=>{let body='';req.on('data',c=>body+=c);req.on('end'
     }
 
     #[test]
+    fn a_powershell_row_opens_powershell_and_its_tile_says_which_program_it_is() {
+        // What a SpaleSpace's PowerShell row asks for: the path of the one found here. The editor knows the tile by it.
+        let found = crate::shells::detect().into_iter().find(|s| s.kind == "powershell").expect("Windows comes with PowerShell");
+        let terminals = Arc::new(Terminals::for_component_test());
+        let created = terminals.create(&serde_json::json!({
+            "cwd": std::env::temp_dir(), "background": true, "shell": found.path, "shellArgs": ["-NoProfile"],
+        })).unwrap();
+        let id = created["id"].as_str().unwrap().to_string();
+        let _cleanup = Cleanup(Arc::clone(&terminals), vec![id.clone()]);
+        terminals.start(&id, 120, 30).unwrap();
+        wait_until(|| terminals.pending_out.lock().unwrap().iter().filter_map(|p| p["data"].as_str()).collect::<String>().contains("PS "));
+        let listed = terminals.list();
+        assert_eq!(listed[0]["shell"], serde_json::json!(found.path));
+        assert_eq!(listed[0]["type"], "terminal");
+    }
+
+    #[test]
     fn swarm_stop_close_ends_every_descendant_including_detached_and_orphaned_grandchildren() {
         use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
         use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE};

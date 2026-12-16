@@ -1,5 +1,5 @@
 import React from 'react';
-import { OpenMark, SshMark, openMarkKind } from '../layout/open-marks';
+import { OpenMark, PowerShellMark, SshMark, openMarkKind } from '../layout/open-marks';
 import { gridShape } from '../../stores/dock-store';
 
 
@@ -10,6 +10,7 @@ export interface StageShell {
   command?: string;
   role?: string;
   remote?: string;
+  powershell?: boolean;
 }
 
 export interface WorkspaceStageProps {
@@ -28,7 +29,7 @@ function basename(p: string): string {
 
 
 const Shell: React.FC<{ shell: StageShell; path: string; cwd: string }> = ({ shell, path, cwd }) => {
-  const cast = !!shell.cliId || !!shell.command;
+  const cast = !!shell.cliId || !!shell.command || !!shell.powershell;
   return (
     <div className={`stg-shell${cast ? ' is-cast' : ' is-free'}`}>
       <div className="stg-shell-hd">
@@ -45,6 +46,7 @@ const Shell: React.FC<{ shell: StageShell; path: string; cwd: string }> = ({ she
         ) : (
           <>
             {shell.cliId && <OpenMark kind={openMarkKind(shell.cliId)} size={15} className="stg-logo" />}
+            {shell.powershell && <PowerShellMark size={15} className="stg-logo" />}
             <span className="stg-who">{shell.title}</span>
             {shell.role && <span className="stg-role">{shell.role}</span>}
             {cwd && <span className="stg-cwd">{cwd}</span>}
@@ -53,6 +55,7 @@ const Shell: React.FC<{ shell: StageShell; path: string; cwd: string }> = ({ she
       </div>
       <div className="stg-shell-bd">
         <div className="stg-p">
+          {shell.powershell && <span className="stg-ps">PS</span>}
           {path && <span className="stg-path"><bdi>{path}</bdi></span>}
           <span className="stg-tip">
             {'>'}

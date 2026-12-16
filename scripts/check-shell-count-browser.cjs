@@ -5,7 +5,8 @@ const module_ = String.raw `
 import React from 'react';import {createRoot} from 'react-dom/client';
 import '/styles/tokens.css';import '/styles/themes.css';import '/styles/global.css';import '/styles/components.css';
 const f=window.__fixture={};
-const base={cliResolve:async bin=>['claude','codex','opencode'].includes(bin)?{path:bin}:null};
+const base={cliResolve:async bin=>['claude','codex','opencode'].includes(bin)?{path:bin}:null,
+ terminalDetectShells:async()=>[{id:'powershell',name:'Windows PowerShell',path:'C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',kind:'powershell',isDefault:false},{id:'cmd',name:'Command Prompt',path:'C:/Windows/System32/cmd.exe',kind:'cmd',isDefault:true}]};
 window.spalestudio=new Proxy(base,{get(t,k){if(k in t)return t[k];if(typeof k!=='string'||k==='then'||k==='toJSON')return undefined;return()=>k.startsWith('on')?()=>{}:Promise.resolve(null);}});
 const {WorkspaceEditor}=await import('/components/workspace/WorkspaceEditor.tsx');
 const nothing=()=>{};
@@ -55,6 +56,19 @@ void inBrowser({ name: 'shell-count', port: 5241, module: module_, viewport: [11
   await evaluate(`(()=>{for(let n=0;n<20;n++)document.querySelector(${JSON.stringify(plus('Claude'))}).click();return true})()`);
   await check('Pressed twenty times in a row, not one press is lost', is({ layout: 33, allocation: { claude: 33 } }));
   await check('The tiles stand in two even rows, with no word cut', `(()=>{const t=[...document.querySelectorAll('.wed-tile')].map(n=>({top:Math.round(n.getBoundingClientRect().top),cut:n.scrollWidth>n.clientWidth}));return (t.length===8&&new Set(t.map(x=>x.top)).size===2&&!t.some(x=>x.cut))||t})()`);
+  await evaluate(`__fixture.reset(4,{claude:2})`);
+  await check('PowerShell has a row of its own above the commands, with no field to fill', `(()=>{const rows=[...document.querySelectorAll('.stg-cust')],p=rows[0];return (rows.length===2&&p.querySelector('.stg-cust-title').textContent==='PowerShell'&&!p.querySelector('input')&&!!p.querySelector('svg')&&document.querySelector('.stg-own .stg-label').textContent==='PowerShell and your own commands')||rows.map(r=>r.textContent)})()`);
+  await click(plus('PowerShell'));
+  await check('A PowerShell terminal goes into a shell that is still free', is({ layout: 4, allocation: { claude: 2, 'shell:powershell': 1 }, filled: '3 of 4 filled' }));
+  await click(plus('PowerShell'));
+  await click(plus('PowerShell'));
+  await check('With none free, one more PowerShell opens one more shell', is({ layout: 5, allocation: { claude: 2, 'shell:powershell': 3 }, tile: 'Custom' }));
+  await click(minus('PowerShell'));
+  await click(minus('PowerShell'));
+  await check('Taken back, the four that were chosen stay', is({ layout: 4, allocation: { claude: 2, 'shell:powershell': 1 } }));
+  await check('The PowerShell row is as high as the one under it, and its numbers stand in one column with the others', `(()=>{const r=[...document.querySelectorAll('.stg-cust')].map(n=>n.getBoundingClientRect()),s=[...document.querySelectorAll('.stg-cust .stg-step')].map(n=>Math.round(n.getBoundingClientRect().right));return (Math.round(r[0].height)===Math.round(r[1].height)&&s[0]===s[1])||[r.map(x=>x.height),s]})()`);
+  await evaluate(`(()=>{document.querySelector('.stg-own').scrollIntoView({block:'center'});return true})()`);
+  await shot('powershell', '.wed');
   await theme('light');
-  await shot('custom-33-light', '.wed');
+  await shot('powershell-light', '.wed');
 } });

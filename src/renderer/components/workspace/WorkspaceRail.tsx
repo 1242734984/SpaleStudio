@@ -11,6 +11,8 @@ import { sshComputer, sshComputers } from '../../stores/ssh-computers-store';
 import { SSH_PLAIN } from '../../lib/ssh-computers';
 import { openSshSession } from '../../lib/ssh-open';
 import { sshLaunchPending } from '../../lib/ssh-launch';
+import { POWERSHELL_BUCKET, isPowerShell, pickPowerShell } from '../../lib/powershell';
+import { detectShellsOnce } from '../../lib/detected-shells';
 import { PLAIN_BUCKET, bucketOfShell, planSpaceEdit, type LiveShell } from '../../lib/space-edit-plan';
 import { createTerminalSession, createAgentSession, createCommandSession, CliNotFoundError, CliInstallingError } from '../../lib/create-terminal-session';
 import { useDockStore } from '../../stores/dock-store';
@@ -51,6 +53,9 @@ const CUSTOM_ID = '__custom__';
 
 const commandOf = new Map<string, string>();
 
+/** Terminals opened as PowerShell here: what tells them from plain ones where PowerShell is the default shell. */
+const askedPowerShell = new Set<string>();
+
 const liveSessions = (): TerminalSession[] =>
   useTerminalStore.getState().sessions.filter((s) => !s.background);
 
@@ -62,12 +67,15 @@ function sshIdentity(s: TerminalSession): { computer: string; cli: string } | un
 }
 
 function describeLive(sessions: TerminalSession[]): LiveShell[] {
+  const plainIsPowerShell = isPowerShell(useSettingsStore.getState().settings.terminal.defaultShell);
   return sessions.filter((s) => !s.background).map((s) => {
     const ssh = sshIdentity(s);
     if (ssh) return { id: s.id, ssh };
     if (s.type === 'agent') return { id: s.id, ...(s.cliId ? { cliId: s.cliId } : {}) };
     const command = sshOf.has(s.id) ? '' : commandOf.get(s.id)?.trim() ?? '';
-    return { id: s.id, ...(command ? { command } : {}) };
+    if (command) return { id: s.id, command };
+    const powershell = askedPowerShell.has(s.id) || (!plainIsPowerShell && !sshOf.has(s.id) && isPowerShell(s.shell));
+    return { id: s.id, ...(powershell ? { powershell } : {}) };
   });
 }
 
@@ -471,6 +479,13 @@ export const WorkspaceRail: React.FC = () => {
       if (command) commandOf.set(session.id, command);
       return session;
     }
+    if (bucket === POWERSHELL_BUCKET) {
+      const shell = pickPowerShell(await detectShellsOnce());
+      if (!shell) throw new Error('PowerShell was not found on this computer.');
+      const session = await createTerminalSession({ cwd, signal, shell: shell.path }, true);
+      askedPowerShell.add(session.id);
+      return session;
+    }
     const cli = bucket === CUSTOM_ID ? undefined : AGENT_CMD[bucket];
     if (!cli) return createTerminalSession({ cwd, signal }, true);
     const level = spacePermissionFor(bucket, skipPermissions ? 'skip' : approval, useCliCapsStore.getState().caps[bucket]?.permissionModes);
@@ -606,7 +621,7 @@ export const WorkspaceRail: React.FC = () => {
       const command = row?.command.trim();
       const remote = row?.ssh && row.ssh.cli !== SSH_PLAIN ? getAgentCli(row.ssh.cli) : undefined;
       const where = row?.ssh ? sshComputer(row.ssh.computer)?.name : undefined;
-      return { key: String(index), name: agent?.name || remote?.name || where || command?.slice(0, 32) || `Terminal ${index + 1}`, ...(agent || remote ? { cliId: (agent ?? remote)!.id } : {}) };
+      return { key: String(index), name: agent?.name || remote?.name || where || command?.slice(0, 32) || (bucket === POWERSHELL_BUCKET ? 'PowerShell' : `Terminal ${index + 1}`), ...(agent || remote ? { cliId: (agent ?? remote)!.id } : {}) };
     });
     const launchToken = beginSpaceLaunch({ workspaceId: useEnhancedWorkspaceStore.getState().currentWorkspaceId,
       ownerRowKey: useOpenWorkspacesStore.getState().entries.find(row => row.spaceDraftId === draftIdRef.current)?.key ?? null,

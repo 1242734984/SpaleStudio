@@ -396,6 +396,7 @@
     display: flex; align-items: baseline; min-width: 0; overflow: hidden;
     color: var(--text-quaternary);
   }
+  .stg-ps { flex: 0 0 auto; margin-right: 1ch; }
   .stg-path {
     flex: 0 1000 auto; min-width: 0;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -551,6 +552,7 @@
   }
   .stg-cust.is-used::before { background: rgba(var(--accent-rgb), 0.5); }
   .stg-cust > svg { flex: 0 0 auto; color: var(--text-quaternary); }
+  .stg-cust > svg.stg-cust-ps { margin: 0 -1.5px; }
   .stg-cust-name {
     display: flex; align-items: baseline; gap: 8px; flex: 0 1 auto; min-width: 0; max-width: 46%;
   }
@@ -569,6 +571,10 @@
     flex: 1; min-width: 0; height: 30px; padding: 0; border: none; background: none;
     color: var(--text-secondary); font-family: var(--font-mono); font-size: 12.5px;
     outline: none;
+  }
+  .stg-cust-what {
+    flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 12.5px; color: var(--text-tertiary);
   }
   .stg-cust-input::placeholder { color: var(--text-quaternary); }
   .stg-cust-input:focus { color: var(--text-primary); }
