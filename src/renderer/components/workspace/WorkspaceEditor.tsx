@@ -1,14 +1,15 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { FolderOpen, MessageSquareText, SlidersHorizontal, SquareTerminal, X } from 'lucide-react';
+import { FolderOpen, MessageSquareText, Monitor, SlidersHorizontal, SquareTerminal, X } from 'lucide-react';
 import { AgentAllocator, FillBar, isCustomBucket, type CustomCommand } from './AgentAllocator';
 import { SshSidePanel } from './SshSidePanel';
-import { useAgentAvailability } from './use-agent-availability';
+import { useAgentAvailability, useAgentsThere } from './use-agent-availability';
 import { ensureStageStyles } from './workspace-stage-styles';
 import { NameTaken } from '../common/NameTaken';
 import { useSshPanelStore } from '../../stores/ssh-panel-store';
 import { gridShape } from '../../stores/dock-store';
 import { getAgentCli } from '../../../shared/agent-clis';
 import { planSpaceEdit, type LiveShell } from '../../lib/space-edit-plan';
+import type { SshComputer } from '../../lib/ssh-computers';
 import { SHELL_DIGITS_MOST, SHELL_SIZES, isShellSize, shellCount } from '../../lib/shell-count';
 import './workspace-editor.css';
 
@@ -40,6 +41,17 @@ export interface WorkspaceEditorProps {
   error: string | null;
   onApply: () => void;
   onCancel: () => void;
+  /** It makes a new SpaleSpace instead of changing the one that is open. */
+  creating?: boolean;
+  /** The other computer its shells are all on: the agents, the folder and the commands are that one's. */
+  there?: SshComputer | null;
+  /** The computers a new one can be opened on, when there is a choice. */
+  computers?: readonly SshComputer[];
+  onComputer?: (id: string) => void;
+  /** Lets shells of other computers stand beside these. */
+  onMix?: () => void;
+  /** It is open in the SpaleStudio of that computer, not here; `full` when that one can also rename it and take permissions. */
+  openThere?: { full: boolean };
 }
 
 function basename(path: string): string {
@@ -62,10 +74,12 @@ export const WorkspaceEditor: React.FC<WorkspaceEditorProps> = ({
   name, onNameChange, nameError, nameSuggestion, folder, onChangeFolder,
   layout, onLayoutChange, allocation, onAllocationChange, customCommands, onCustomCommandsChange, live,
   skipPermissions, onSkipPermissionsChange, approval, onApprovalChange, agentView, onAgentViewChange,
-  progress, error, onApply, onCancel,
+  progress, error, onApply, onCancel, creating = false, there = null, computers = [], onComputer, onMix, openThere,
 }) => {
   useEffect(() => { ensureStageStyles(); }, []);
-  const available = useAgentAvailability();
+  const here = useAgentAvailability();
+  const elsewhere = useAgentsThere(there);
+  const available = there ? elsewhere.available : here;
   const count = Math.max(1, layout);
   const shape = gridShape(count);
   const busy = !!progress;
@@ -113,11 +127,12 @@ export const WorkspaceEditor: React.FC<WorkspaceEditorProps> = ({
     <div className="wed-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onCancel(); }}>
       <div className="wed" role="dialog" aria-modal="true" aria-labelledby="wed-title" aria-busy={busy}>
         <header className="wed-hd">
-          <span className="wed-hd-mark" aria-hidden="true"><SlidersHorizontal size={16} strokeWidth={2} /></span>
+          <span className="wed-hd-mark" aria-hidden="true">{creating && there ? <Monitor size={16} strokeWidth={2} /> : <SlidersHorizontal size={16} strokeWidth={2} />}</span>
           <span className="wed-hd-txt">
-            <h2 id="wed-title">Edit SpaleSpace</h2>
-            <span>Shells that already match stay open, with what they are doing.</span>
+            <h2 id="wed-title">{creating ? (there ? `New SpaleSpace on ${there.name}` : 'New SpaleSpace') : 'Edit SpaleSpace'}</h2>
+            <span>{creating && there ? `Its terminals run on ${there.name} and stand here like any others.` : 'Shells that already match stay open, with what they are doing.'}</span>
           </span>
+          {there && !creating && <span className="wed-where"><Monitor size={13} strokeWidth={2} aria-hidden="true" /><span>On {there.name}</span></span>}
           <button type="button" className="wed-x" onClick={onCancel} disabled={busy} aria-label="Close"><X size={16} strokeWidth={2} /></button>
         </header>
 
@@ -127,24 +142,39 @@ export const WorkspaceEditor: React.FC<WorkspaceEditorProps> = ({
           <div className="wed-body">
             <fieldset className="wed-fields" disabled={busy}>
             <div className="wed-side">
+              {creating && there && computers.length > 1 && (
+                <div className="wed-sec">
+                  <span className="wed-label">Computer</span>
+                  <div className="wed-seg" role="radiogroup" aria-label="Which computer it opens on">
+                    {computers.map((one) => (
+                      <button key={one.id} type="button" role="radio" aria-checked={one.id === there.id} className={`wed-seg-btn${one.id === there.id ? ' is-on' : ''}`} onClick={() => onComputer?.(one.id)}>
+                        <Monitor size={13} aria-hidden="true" />{one.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="wed-sec">
                 <label className="wed-label" htmlFor="wed-name">Name</label>
                 <input id="wed-name" ref={nameRef} className="wed-input" value={name} spellCheck={false} autoComplete="off"
-                  placeholder="Not named yet" onChange={(e) => onNameChange(e.target.value)}
+                  placeholder={creating ? 'SpaleSpace' : 'Not named yet'} readOnly={openThere?.full === false} onChange={(e) => onNameChange(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter' && canApply) { e.preventDefault(); onApply(); } }}
                   aria-invalid={!!nameError || undefined} aria-describedby={nameError ? 'wed-name-taken' : undefined} />
                 <NameTaken id="wed-name-taken" message={nameError} suggestion={nameSuggestion} onUse={onNameChange} />
+                {openThere?.full === false && there && <p className="wed-note">Update SpaleStudio on {there.name} to rename it from here.</p>}
               </div>
 
               <div className="wed-sec">
-                <span className="wed-label">Working folder</span>
+                <span className="wed-label">Working folder{there && <em className="wed-label-on">on {there.name}</em>}</span>
                 <div className="wed-folder">
                   <FolderOpen size={15} strokeWidth={1.8} aria-hidden="true" />
                   {folder
                     ? <span className="wed-folder-txt" title={folder}><b>{basename(folder)}</b><span><bdi>{folder}</bdi></span></span>
+                    : there ? <span className="wed-folder-txt"><b>Home</b><span className="is-said">{`Where a terminal opens on ${there.name}`}</span></span>
                     : <span className="wed-folder-txt"><span>No folder yet</span></span>}
-                  <button type="button" className="wed-btn" onClick={onChangeFolder}>Change…</button>
+                  <button type="button" className="wed-btn" onClick={onChangeFolder}>{creating ? 'Choose…' : 'Change…'}</button>
                 </div>
+                {there && !creating && <p className="wed-note">Terminals added now open in it. The ones open stay where they are.</p>}
               </div>
 
               <div className="wed-sec">
@@ -175,8 +205,8 @@ export const WorkspaceEditor: React.FC<WorkspaceEditorProps> = ({
                 </div>
               </div>
 
-              <div className="wed-sec">
-                <span className="wed-label">Agents added now start</span>
+              {openThere?.full === false ? null : <div className="wed-sec">
+                <span className="wed-label">{creating ? 'Agents start' : 'Agents added now start'}</span>
                 <div className="wed-seg" role="radiogroup" aria-label="Permissions for agents added now">
                   {LEVELS.map((l) => (
                     <button key={l.id} type="button" role="radio" aria-checked={level === l.id} title={l.what}
@@ -187,9 +217,9 @@ export const WorkspaceEditor: React.FC<WorkspaceEditorProps> = ({
                 </div>
                 <p className={`wed-note${level === 'skip' ? ' is-warn' : ''}`}>
                   {LEVELS.find((l) => l.id === level)?.what}
-                  {added === 0 ? ' Nothing here starts a new agent yet; the ones running keep how they started.' : ' The ones running keep how they started.'}
+                  {creating ? '' : added === 0 ? ' Nothing here starts a new agent yet; the ones running keep how they started.' : ' The ones running keep how they started.'}
                 </p>
-                <div className="wed-seg" role="radiogroup" aria-label="Agents added now open as">
+                {!openThere && <div className="wed-seg" role="radiogroup" aria-label="Agents added now open as">
                   <button type="button" role="radio" aria-checked={agentView !== 'chat'} className={`wed-seg-btn${agentView !== 'chat' ? ' is-on' : ''}`}
                     title="Each agent works in its own terminal." onClick={() => onAgentViewChange('terminal')}>
                     <SquareTerminal size={13} aria-hidden="true" />Terminal
@@ -198,14 +228,22 @@ export const WorkspaceEditor: React.FC<WorkspaceEditorProps> = ({
                     title="Each agent opens as a chat. Any tile switches to its terminal from its header." onClick={() => onAgentViewChange('chat')}>
                     <MessageSquareText size={13} aria-hidden="true" />Chat
                   </button>
-                </div>
-              </div>
+                </div>}
+              </div>}
             </div>
 
             <div className="wed-main">
+              {there && (elsewhere.asking || elsewhere.error) && (
+                <p className={`wed-asking${elsewhere.error ? ' is-bad' : ''}`} role="status">
+                  {elsewhere.error ? `${there.name} did not say which agents it has: ${elsewhere.error}` : `Asking ${there.name} which agents it has…`}
+                </p>
+              )}
               <FillBar terminals={count} allocation={allocation} onChange={onAllocationChange} customCommands={customCommands} available={available} />
               <AgentAllocator terminals={count} onTerminalsChange={setCount} allocation={allocation} onChange={onAllocationChange}
-                customCommands={customCommands} onCustomCommandsChange={onCustomCommandsChange} available={available} />
+                customCommands={customCommands} onCustomCommandsChange={onCustomCommandsChange} available={available} there={there?.name} />
+              {there && onMix && (
+                <button type="button" className="wed-mix" onClick={onMix}>Add shells from this computer or another one too</button>
+              )}
             </div>
             </fieldset>
           </div>
@@ -215,6 +253,7 @@ export const WorkspaceEditor: React.FC<WorkspaceEditorProps> = ({
           <span className="wed-change" role="status">
             {error ? <span className="wed-error" role="alert">{error}</span>
               : progress ? progress
+              : creating ? <b>{there ? `Opens ${count} on ${there.name}` : `Opens ${count}`}</b>
               : opens === 0 && closes === 0 ? 'The shells stay as they are.'
               : (
                 <>
@@ -226,7 +265,7 @@ export const WorkspaceEditor: React.FC<WorkspaceEditorProps> = ({
           </span>
           <button type="button" className="stg-btn is-ghost" onClick={onCancel} disabled={busy}>Cancel</button>
           <button type="button" className="stg-btn is-primary" onClick={onApply} disabled={!canApply} title={nameError ?? undefined}>
-            {busy ? 'Working…' : 'Apply changes'}
+            {busy ? 'Working…' : !creating ? 'Apply changes' : there ? `Open on ${there.name}` : 'Open'}
           </button>
         </footer>
       </div>

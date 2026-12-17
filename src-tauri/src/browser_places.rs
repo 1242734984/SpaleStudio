@@ -163,6 +163,11 @@ fn silence(error: &str) -> &'static str {
 /// What the SpaleStudio on that computer answers to one question that only reads, asked at the addresses it has in
 /// turn. None for a computer that is off or out of reach.
 pub(crate) fn ask_way(way: &Way, method: &str, wait: Duration) -> Option<Result<Value, String>> {
+    ask_way_each(way, &[method], wait).map(|told| told.and_then(|mut answers| answers.remove(0)))
+}
+
+/// The same for several questions in one visit. It counts as answered when the first one is.
+pub(crate) fn ask_way_each(way: &Way, methods: &[&str], wait: Duration) -> Option<Result<Vec<Result<Value, String>>, String>> {
     use std::net::{TcpStream, ToSocketAddrs};
     let mut last = None;
     for computer in &way.tries {
@@ -170,8 +175,9 @@ pub(crate) fn ask_way(way: &Way, method: &str, wait: Duration) -> Option<Result<
         let port = computer["port"].as_u64().and_then(|port| u16::try_from(port).ok()).filter(|port| *port > 0).unwrap_or(22);
         let direct = computer["jump"].as_str().unwrap_or_default().is_empty();
         if direct && !(host, port).to_socket_addrs().is_ok_and(|mut at| at.any(|at| TcpStream::connect_timeout(&at, KNOCK).is_ok())) { continue; }
-        match crate::remote_link::ask_once(computer, &way.called(), method, wait) {
-            Ok(answer) => return Some(Ok(answer)),
+        let told = crate::remote_link::ask_each(computer, &way.called(), methods, wait);
+        match told.and_then(|answers| match &answers[0] { Err(error) => Err(error.clone()), Ok(_) => Ok(answers) }) {
+            Ok(answers) => return Some(Ok(answers)),
             Err(error) => {
                 let old = silence(&error) == "old";
                 last = Some(error);

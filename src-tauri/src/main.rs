@@ -722,6 +722,7 @@ fn bridge_sync(
         "workspaceSave" => workspace::save(A(0)),
         "workspaceSaveAs" => workspace::save_as(S(0), A(1)),
         "workspaceRename" => workspace::rename(S(0), S(1)),
+        "workspaceTerminalMode" => workspace::terminal_mode(S(0), S(1), A(2)),
         "workspaceLoad" => workspace::load(S(0)),
         "workspaceRead" => workspace::read(S(0)),
         "workspaceList" => workspace::list(args.get(0).and_then(|v| v.as_str())),

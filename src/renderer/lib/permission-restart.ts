@@ -10,6 +10,7 @@ import { agentHistoryResumeCommand, canResumeAgentHistory } from './resume-agent
 import { buildPermissionCommand, detectShellType, envPreamble } from './swarm/command';
 import { terminalArchiveId } from './terminal-io';
 import { writeTerminal } from './terminal-input';
+import { keepSpaceMode } from './agent-mode-memory';
 
 export async function preparePermissionRestart(session: TerminalSession, enabled: boolean) {
   const project = captureWorkspaceProjectContext();
@@ -83,5 +84,6 @@ export async function restartWithPermissions(plan: Awaited<ReturnType<typeof pre
     sessions.splice(Math.min(oldIndex,sessions.length),0,created);
     return {sessions};
   });
+  keepSpaceMode(created.id);
   return created;
 }

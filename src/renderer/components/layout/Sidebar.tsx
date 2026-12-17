@@ -22,6 +22,7 @@ import {
   FolderOpen,
   Copy,
   MoreHorizontal,
+  Layers,
 } from 'lucide-react';
 import { KindMark, type MarkKind } from './home-marks';
 import { OpenMark } from './open-marks';
@@ -70,7 +71,8 @@ import { changeWorkspaceFolder, duplicateWorkspace, EDIT_WORKSPACE_EVENT } from 
 import { SidebarNotice } from './SidebarNotice';
 import { SidebarFooter } from './SidebarFooter';
 import { SidebarChats } from '../chat/SidebarChats';
-import { OtherComputers, RunsOn, ThisComputer, useComputersOn } from './SidebarComputers';
+import { Crew, OtherComputers, RunsOn, ThisComputer, useComputersShown } from './SidebarComputers';
+import { useRemoteStudio } from '../../stores/remote-studio-store';
 import { runsOn, useOtherSpacesWatch } from '../../lib/other-spaces';
 import { useSshComputers } from '../../stores/ssh-computers-store';
 import { dockFront } from './places';
@@ -443,7 +445,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
   }, [remoteById, remoteClis]);
   const savedComputers = useSshComputers();
   const showComputers = useOtherSpacesWatch();
-  const othersOn = useComputersOn().length > 0 && showComputers;
+  const computers = useComputersShown(showComputers);
+  const othersOn = computers.length > 0;
+  const remotePage = useRemoteStudio((s) => s.computer !== null);
   const sessionById = (id: string) => sessions.find((s) => s.id === id);
   const activeTerminalId = useTerminalStore((s) => s.activeId);
   const agentStatuses = useAgentStatusStore((s) => s.agents);
@@ -556,6 +560,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
 
   const openRow = useCallback(async (r: SidebarRow) => {
     useDestinationStore.getState().close();
+    useRemoteStudio.getState().close();
     if (!r.entryKey) {
       if (!r.workspaceId) return;
       if (!(await useEnhancedWorkspaceStore.getState().openWorkspace(r.workspaceId))) return;
@@ -1083,7 +1088,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
     [dockVersion, floatingPanels],
   );
   const openDestination = useDestinationStore((st) => st.open);
-  const workspaceVisible = openDestination === null;
+  const workspaceVisible = openDestination === null && !remotePage;
   const focus = useMemo<FocusTarget>(() => {
     if (spaceStage) return { what: 'none' };
     const visibleTools: ToolKind[] = [];
@@ -1110,6 +1115,21 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
     [rows, entries, focus, currentWorkspaceId, activeKey, spaceStage, workspaceVisible],
   );
 
+  // A SpaleSpace made here whose terminals are all on another computer stands under that computer, while it is in the list.
+  const runsOnName = new Map<string, string>();
+  for (const r of ordered) {
+    const draft = r.entryKey ? entryByKey.get(r.entryKey)?.spaceDraftId : undefined;
+    const owned = !draft && r.kind === 'terminals' && r.entryKey ? workspaceTerminals(sessions, r.workspaceId, currentWorkspaceId) : [];
+    const name = owned.length > 0 ? runsOn(owned, remoteById, savedComputers) : null;
+    if (name) runsOnName.set(r.key, name);
+  }
+  const underComputer = (r: SidebarRow): string | null => {
+    const name = collapsed ? undefined : runsOnName.get(r.key);
+    return name && computers.some((one) => one.name === name) ? name : null;
+  };
+  const rowsThere = new Map<string, React.ReactNode[]>();
+  const hereCount = ordered.filter((r) => !isLeaving(r) && !underComputer(r)).length;
+
   return (
     <aside
       ref={asideRef}
@@ -1127,7 +1147,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
               className={`sb-nav-row${on ? ' is-active' : ''}`}
               aria-current={on ? 'page' : undefined}
               aria-label={collapsed ? d.label : undefined}
-              onClick={() => { useDestinationStore.getState().show(d.kind as DestinationKind); }}
+              onClick={() => { useRemoteStudio.getState().close(); useDestinationStore.getState().show(d.kind as DestinationKind); }}
               onMouseEnter={collapsed ? (e) => showRailTip(e.currentTarget, d.label, null) : undefined}
               onMouseLeave={collapsed ? hideRailTip : undefined}
               onFocus={collapsed ? (e) => showRailTip(e.currentTarget, d.label, null) : undefined}
@@ -1168,6 +1188,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
       ) : (
         <div className="sb-head">
           <div className="sb-head-title">
+            <span className="sb-head-mark" aria-hidden="true"><Layers size={14} strokeWidth={1.9} /></span>
             <span className="sb-head-label">Workspaces</span>
             <span className="sb-head-count" aria-label={`${count} workspaces`}>{count}</span>
           </div>
@@ -1189,7 +1210,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
       )}
 
       <div className="sb-list" role="list">
-        {othersOn && !collapsed && count > 0 && <ThisComputer />}
+        {othersOn && !collapsed && hereCount > 0 && <ThisComputer count={hereCount} />}
         {count > 0 && ordered.map((r, index) => {
             if (isLeaving(r)) return null;
             const setupId = r.entryKey ? entryByKey.get(r.entryKey)?.spaceDraftId : undefined;
@@ -1203,7 +1224,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
             const ownedTerminals = !setupId && r.kind === 'terminals' && r.entryKey
               ? workspaceTerminals(sessions, r.workspaceId, currentWorkspaceId) : [];
             const terminals = ownedTerminals.length;
-            const elsewhere = terminals > 0 ? runsOn(ownedTerminals, remoteById, savedComputers) : null;
+            const elsewhere = runsOnName.get(r.key) ?? null;
+            const under = underComputer(r);
             const agents = ownedTerminals.filter(s => s.type === 'agent').length;
             const countShown = terminals > 1 ? terminals : 0;
             const countTitle = agents > 0
@@ -1237,6 +1259,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
               : []) ];
             const expandable = listable && items.length > 0;
             const isExpanded = expandable && (expanded[r.key] ?? true);
+            const crew = items.flatMap((item) => (item.closes?.what === 'terminal' && 'open' in item.mark ? [item.mark.open] : []));
 
             const rowEl = (
               <div
@@ -1314,7 +1337,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
                   </span>
                 ) : (
                   <>
-                    <span className="sb-row-icon" aria-hidden="true"><Icon size={16} /></span>
+                    <span className="sb-row-icon" aria-hidden="true"><Icon size={15} /></span>
                     {isRenaming ? (
                       <input
                         className="sb-rename"
@@ -1337,7 +1360,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
                         onDoubleClick={(e) => e.stopPropagation()}
                         onMouseDown={(e) => e.stopPropagation()}
                       />
-                    ) : elsewhere ? (
+                    ) : elsewhere && !under ? (
                       <span className="sb-row-two"><span className="sb-row-label">{r.name}</span><RunsOn computer={elsewhere} /></span>
                     ) : (
                       <span className="sb-row-label">{r.name}</span>
@@ -1347,7 +1370,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
                         {badge}
                       </span>
                     )}
-                    {countShown > 0 && (
+                    {!isExpanded && crew.length > 0 ? <Crew kinds={crew} title={countTitle} /> : countShown > 0 && (
                       <span className="sb-badge sb-badge--count" title={countTitle}>{countShown}</span>
                     )}
                     {expandable && (
@@ -1384,7 +1407,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
               </div>
             );
 
-            return (
+            const whole = (
               <div className="sb-entry" data-sidebar-workspace={r.key} key={r.key}>
                 {rowEl}
                 {isRenaming && !collapsed && (
@@ -1406,7 +1429,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
                           title={it.state ? `${it.label}\n${OPEN_STATE_LABEL[it.state]}` : it.detail ? `${it.label}\n${it.detail}` : it.label}
                           aria-label={it.state ? `${it.label} — ${OPEN_STATE_LABEL[it.state]}` : undefined}
                           aria-current={workspaceVisible && (it.focused || it.active) ? 'true' : undefined}
-                          onClick={it.focus}
+                          onClick={() => { useRemoteStudio.getState().close(); it.focus(); }}
                           onKeyDown={(e) => {
                             if (!it.closes) return;
                             if (e.key !== 'Delete' && e.key !== 'Backspace') return;
@@ -1452,11 +1475,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
                 )}
                </div>
              );
+            if (!under) return whole;
+            rowsThere.set(under, [...(rowsThere.get(under) ?? []), whole]);
+            return null;
            })}
-        {othersOn && <OtherComputers collapsed={collapsed} onTip={showRailTip} onTipGone={hideRailTip} />}
+        {othersOn && <OtherComputers computers={computers} collapsed={collapsed} accents={WORKSPACE_ACCENTS} mine={rowsThere} onTip={showRailTip} onTipGone={hideRailTip} />}
        </div>
 
-      <SidebarChats collapsed={collapsed} />
+      <SidebarChats collapsed={collapsed} computers={computers} />
 
       <SidebarNotice collapsed={collapsed} />
 

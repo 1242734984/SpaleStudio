@@ -119,14 +119,19 @@ fn knock(local: u16) -> Result<TcpStream, String> {
         .map_err(|_| "That computer's SpaleStudio could not be reached.".to_string())
 }
 
-/// One question to the SpaleStudio on another computer. Unlike `connect` it starts nothing there, and when no link
-/// to it is open it asks over an ssh of its own, which ends with the answer, or with this program.
-pub fn ask_once(computer: &Value, name: &str, method: &str, wait: Duration) -> Result<Value, String> {
+type Answers = Vec<Result<Value, String>>;
+
+/// Questions to the SpaleStudio on another computer, with an answer, or why there is none, for each of them in turn.
+/// Unlike `connect` it starts nothing there, and when no link to it is open it asks over an ssh of its own, which ends
+/// with the answers, or with this program.
+pub fn ask_each(computer: &Value, name: &str, methods: &[&str], wait: Duration) -> Result<Answers, String> {
     let link = links().lock().unwrap_or_else(|e| e.into_inner()).get(name).cloned();
-    if let Some(link) = link.filter(|link| link.alive.load(Ordering::SeqCst)) { return ask(&link, method, json!({}), wait); }
+    if let Some(link) = link.filter(|link| link.alive.load(Ordering::SeqCst)) {
+        return Ok(methods.iter().map(|method| ask(&link, method, json!({}), wait)).collect());
+    }
     if let Some((local, token)) = own_host() {
         let stream = knock(local)?;
-        return one_answer(stream.try_clone().map_err(|e| e.to_string())?, stream, &token, method, wait);
+        return answers(stream.try_clone().map_err(|e| e.to_string())?, stream, &token, methods, wait);
     }
     // Where it listens is read once and kept for as long as it answers there: it changes only when it starts again.
     static KNOWN: OnceLock<Mutex<HashMap<String, (u16, String)>>> = OnceLock::new();
@@ -134,23 +139,23 @@ pub fn ask_once(computer: &Value, name: &str, method: &str, wait: Duration) -> R
     let key = format!("{}@{}:{}", computer["user"].as_str().unwrap_or(""), computer["host"].as_str().unwrap_or(""), computer["port"]);
     let kept = known.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
     if let Some((port, token)) = kept {
-        match ask_through(computer, port, &token, method, wait) {
+        match ask_through(computer, port, &token, methods, wait) {
             Err(error) if error == ENDED => { known.lock().unwrap_or_else(|e| e.into_inner()).remove(&key); }
             answer => return answer,
         }
     }
     let (port, token) = host_there(computer)?;
-    let answer = ask_through(computer, port, &token, method, wait);
+    let answer = ask_through(computer, port, &token, methods, wait);
     if !matches!(&answer, Err(error) if error == ENDED) { known.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (port, token)); }
     answer
 }
 
 const ENDED: &str = "The connection to that computer ended.";
 
-fn ask_through(computer: &Value, port: u16, token: &str, method: &str, wait: Duration) -> Result<Value, String> {
+fn ask_through(computer: &Value, port: u16, token: &str, methods: &[&str], wait: Duration) -> Result<Answers, String> {
     let mut ssh = crate::sshremote::through(computer, port)?;
     let answer = match (ssh.stdin.take(), ssh.stdout.take()) {
-        (Some(to), Some(from)) => one_answer(to, from, token, method, wait),
+        (Some(to), Some(from)) => answers(to, from, token, methods, wait),
         _ => Err("That computer's SpaleStudio could not be reached.".into()),
     };
     let _ = ssh.kill();
@@ -158,23 +163,35 @@ fn ask_through(computer: &Value, port: u16, token: &str, method: &str, wait: Dur
     answer
 }
 
-/// The answer to one question, past everything else the other side sends on its own.
-fn one_answer(mut to: impl Write, from: impl Read + Send + 'static, token: &str, method: &str, wait: Duration) -> Result<Value, String> {
-    let question = format!("{}\n{}\n", json!({ "token": token, "mode": "control" }), json!({ "id": 1, "method": method, "params": {} }));
-    to.write_all(question.as_bytes()).and_then(|()| to.flush()).map_err(|_| "That computer's SpaleStudio could not be reached.".to_string())?;
+/// The answers to the questions, past everything else the other side sends on its own. No answer at all is an error.
+fn answers(mut to: impl Write, from: impl Read + Send + 'static, token: &str, methods: &[&str], wait: Duration) -> Result<Answers, String> {
+    let mut asked = format!("{}\n", json!({ "token": token, "mode": "control" }));
+    for (at, method) in methods.iter().enumerate() { asked += &format!("{}\n", json!({ "id": at + 1, "method": method, "params": {} })); }
+    to.write_all(asked.as_bytes()).and_then(|()| to.flush()).map_err(|_| "That computer's SpaleStudio could not be reached.".to_string())?;
     let (found, answer) = channel();
+    let most = methods.len() as u64;
     std::thread::Builder::new().name("remote-question".into()).spawn(move || {
         for line in BufReader::new(from).lines() {
             let Ok(line) = line else { break };
             let Ok(message) = serde_json::from_str::<Value>(line.trim()) else { continue };
-            if message["id"] == 1 { let _ = found.send(message); break; }
+            if message["id"].as_u64().is_some_and(|id| (1..=most).contains(&id)) && found.send(message).is_err() { break; }
         }
     }).map_err(|e| e.to_string())?;
-    match answer.recv_timeout(wait) {
-        Ok(message) => match message["error"].as_str() { Some(error) => Err(error.to_string()), None => Ok(message["result"].clone()) },
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err("That computer's SpaleStudio did not answer in time.".into()),
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(ENDED.into()),
+    let until = Instant::now() + wait;
+    let mut told: Vec<Option<Result<Value, String>>> = methods.iter().map(|_| None).collect();
+    let mut why = String::new();
+    while told.iter().any(Option::is_none) {
+        match answer.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(message) => {
+                let at = message["id"].as_u64().unwrap_or(1) as usize - 1;
+                told[at] = Some(match message["error"].as_str() { Some(error) => Err(error.to_string()), None => Ok(message["result"].clone()) });
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => { why = "That computer's SpaleStudio did not answer in time.".into(); break; }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => { why = ENDED.into(); break; }
+        }
     }
+    if told.iter().all(Option::is_none) { return Err(why); }
+    Ok(told.into_iter().map(|one| one.unwrap_or_else(|| Err(why.clone()))).collect())
 }
 
 fn open(computer: &Value, name: &str) -> Result<Arc<Link>, String> {
@@ -296,7 +313,7 @@ mod tests {
         });
         let ask = |wait: u64| {
             let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-            one_answer(stream.try_clone().unwrap(), stream, "secret", "bridge.ownBrowsers", Duration::from_millis(wait))
+            answers(stream.try_clone().unwrap(), stream, "secret", &["bridge.ownBrowsers"], Duration::from_millis(wait)).and_then(|mut told| told.remove(0))
         };
         assert_eq!(ask(5000), Ok(json!({ "computer": "DESK" })));
         assert_eq!(ask(5000), Err("Only SpaleStudio's own window makes that call.".into()));
@@ -304,6 +321,22 @@ mod tests {
         let asked = there.join().unwrap();
         assert_eq!(serde_json::from_str::<Value>(&asked[0][0]).unwrap(), json!({ "token": "secret", "mode": "control" }));
         assert_eq!(serde_json::from_str::<Value>(&asked[0][1]).unwrap(), json!({ "id": 1, "method": "bridge.ownBrowsers", "params": {} }));
+    }
+
+    #[test]
+    fn several_questions_go_in_one_visit_and_each_has_its_own_answer() {
+        let host = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = host.local_addr().unwrap().port();
+        let there = std::thread::spawn(move || {
+            let (mut socket, _) = host.accept().unwrap();
+            let lines: Vec<String> = BufReader::new(socket.try_clone().unwrap()).lines().take(4).map(Result::unwrap).collect();
+            socket.write_all(b"{\"id\":3,\"result\":3}\n{\"id\":9,\"result\":0}\n{\"id\":1,\"result\":1}\n").unwrap();
+            lines
+        });
+        let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let told = answers(stream.try_clone().unwrap(), stream, "secret", &["a", "b", "c"], Duration::from_secs(5)).unwrap();
+        assert_eq!(told, vec![Ok(json!(1)), Err(ENDED.to_string()), Ok(json!(3))]);
+        assert_eq!(there.join().unwrap().len(), 4);
     }
 
     #[test]

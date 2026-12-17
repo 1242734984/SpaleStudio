@@ -5,6 +5,7 @@ import { LanguageProvider } from '../../lib/i18n-runtime';
 import { KindMark } from '../layout/home-marks';
 import { useFileExplorerStore } from '../../stores/file-explorer-store';
 import { COMPUTER_LIMITS, HERE_LIMITS, matchesQuery, searchFolders, sortHits, type FolderHit } from '../../lib/folder-search';
+import type { FolderSource } from '../../lib/space-on-computer';
 import type { PickerFolder, PickerListing, QuickPlace } from '../../../shared/types';
 
 
@@ -167,6 +168,8 @@ export interface PickFolderOptions {
   confirmLabel?: string;
   startIn?: string | null;
   key?: string;
+  /** The folders of another computer instead of the ones here. */
+  there?: FolderSource;
 }
 
 const MAX_ROWS = 500;
@@ -196,6 +199,7 @@ interface DialogProps {
   confirmLabel?: string;
   startIn?: string | null;
   rememberKey?: string;
+  there?: FolderSource;
   onDone: (dir: string | null) => void;
 }
 
@@ -205,10 +209,13 @@ const FolderPickerDialog: React.FC<DialogProps> = ({
   confirmLabel = 'Select',
   startIn = null,
   rememberKey,
+  there,
   onDone,
 }) => {
   useSuppressNativeOverlay(true);
-  const rootPath = useFileExplorerStore((s) => s.rootPath);
+  const rootHere = useFileExplorerStore((s) => s.rootPath);
+  const rootPath = there ? null : rootHere;
+  const listFolders = useCallback((path: string): Promise<PickerListing> => (there ? there.list(path) : window.spalestudio.pickerListFolders(path)), [there]);
 
   const [dir, setDir] = useState<string | null>(null);
   const [folders, setFolders] = useState<PickerFolder[]>([]);
@@ -241,7 +248,7 @@ const FolderPickerDialog: React.FC<DialogProps> = ({
     setNaming(false);
     let listing: PickerListing;
     try {
-      listing = await window.spalestudio.pickerListFolders(target);
+      listing = await listFolders(target);
     } catch (e: any) {
       listing = { ok: false, error: e?.message ? String(e.message) : String(e) };
     }
@@ -263,7 +270,7 @@ const FolderPickerDialog: React.FC<DialogProps> = ({
     setQuery('');
     setLoading(false);
     setCursor(focusOn ? next.findIndex((f) => samePath(f.path, focusOn)) : -1);
-  }, []);
+  }, [listFolders]);
 
   useEffect(() => {
     let cancelled = false;
@@ -273,16 +280,19 @@ const FolderPickerDialog: React.FC<DialogProps> = ({
         if (p && !candidates.some((c) => samePath(c, p))) candidates.push(p);
       };
       add(startIn);
-      add(recall(rememberKey));
-      add(rootPath);
-      try { add(await window.spalestudio.getHomePath()); } catch { }
+      if (there) add('~');
+      else {
+        add(recall(rememberKey));
+        add(rootPath);
+        try { add(await window.spalestudio.getHomePath()); } catch { }
+      }
 
       let firstError: string | null = null;
       for (const candidate of candidates) {
         if (cancelled) return;
         let listing;
         try {
-          listing = await window.spalestudio.pickerListFolders(candidate);
+          listing = await listFolders(candidate);
         } catch {
           listing = null;
         }
@@ -306,8 +316,8 @@ const FolderPickerDialog: React.FC<DialogProps> = ({
   }, []);
 
   useEffect(() => {
-    window.spalestudio.getPlaces().then(setPlaces).catch(() => setPlaces([]));
-  }, []);
+    (there ? there.places() : window.spalestudio.getPlaces()).then(setPlaces).catch(() => setPlaces([]));
+  }, [there]);
 
   const listedPlaces = useMemo(
     () => places.filter((p) => !rootPath || !samePath(p.path, rootPath)),
@@ -318,7 +328,7 @@ const FolderPickerDialog: React.FC<DialogProps> = ({
     const token = ++searchToken.current;
     const needle = query.trim();
     setDeep([]);
-    if (!needle || (scope === 'here' && !dir)) {
+    if (there || !needle || (scope === 'here' && !dir)) {
       setSearching(false);
       setCutShort(false);
       return;
@@ -355,7 +365,7 @@ const FolderPickerDialog: React.FC<DialogProps> = ({
       searchToken.current += 1;
       if (flush !== null) clearTimeout(flush);
     };
-  }, [query, scope, dir, listedPlaces]);
+  }, [there, query, scope, dir, listedPlaces]);
 
   const rows = useMemo<Row[]>(() => {
     const needle = query.trim();
@@ -385,13 +395,18 @@ const FolderPickerDialog: React.FC<DialogProps> = ({
 
   const confirm = useCallback(async () => {
     if (!chosen || error) return;
+    if (there) {
+      const why = there.refuses(chosen);
+      if (why) setNotice(why); else onDone(chosen);
+      return;
+    }
     remember(dir ?? chosen, rememberKey);
     try {
       await window.spalestudio.pickerNotePicked(chosen);
     } catch {
     }
     onDone(chosen);
-  }, [chosen, dir, error, rememberKey, onDone]);
+  }, [chosen, dir, error, rememberKey, there, onDone]);
 
   const createFolder = useCallback(async () => {
     const name = newName.trim();
@@ -400,7 +415,7 @@ const FolderPickerDialog: React.FC<DialogProps> = ({
     setNewName('');
     let result: { success: boolean; path?: string; error?: string };
     try {
-      result = window.spalestudio.fsCreateFolderAnywhere
+      result = there ? await there.create(dir, name) : window.spalestudio.fsCreateFolderAnywhere
         ? await window.spalestudio.fsCreateFolderAnywhere(dir, name)
         : await window.spalestudio.fsCreateFolder(dir, name);
     } catch (e: any) {
@@ -411,7 +426,7 @@ const FolderPickerDialog: React.FC<DialogProps> = ({
       return;
     }
     await open(dir, result.path);
-  }, [dir, newName, open]);
+  }, [dir, newName, there, open]);
 
   useEffect(() => {
     const onEscape = (e: KeyboardEvent) => {
@@ -620,7 +635,7 @@ const FolderPickerDialog: React.FC<DialogProps> = ({
                   onChange={(e) => { setQuery(e.target.value); setCursor(-1); }}
                 />
               </div>
-              <div className="fdp-scope" role="radiogroup" aria-label="Where to search">
+              {!there && <div className="fdp-scope" role="radiogroup" aria-label="Where to search">
                 {(['here', 'computer'] as SearchScope[]).map((s) => (
                   <button
                     key={s}
@@ -632,7 +647,7 @@ const FolderPickerDialog: React.FC<DialogProps> = ({
                     {SCOPE_LABEL[s]}
                   </button>
                 ))}
-              </div>
+              </div>}
               <button
                 className="fdp-quiet-btn"
                 onClick={() => { setNotice(null); setNewName(''); setNaming(true); }}
@@ -676,7 +691,7 @@ const FolderPickerDialog: React.FC<DialogProps> = ({
               {loading && (
                 <div className="fdp-state">
                   <Mark kind="spinner" size={16} className="fdp-spinner" />
-                  <span>Reading this folder…</span>
+                  <span>{there ? `Asking ${there.name} for this folder…` : 'Reading this folder…'}</span>
                 </div>
               )}
 
@@ -790,6 +805,7 @@ export function pickFolder(opts: PickFolderOptions = {}): Promise<string | null>
           confirmLabel={opts.confirmLabel}
           startIn={opts.startIn}
           rememberKey={opts.key}
+          there={opts.there}
           onDone={finish}
         />
       </LanguageProvider>,

@@ -1,0 +1,23 @@
+.cut-tile { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.cut-body { flex: 1; min-height: 0; overflow: auto; container: cut / inline-size; padding: 10px 12px; line-height: 1.5; font-variant-numeric: tabular-nums; cursor: default; }
+.cut-head { margin: 0 0 10px; font-weight: 600; overflow-wrap: anywhere; }
+.cut-steps { list-style: none; margin: 0; padding: 0; max-width: 620px; }
+.cut-steps li { display: grid; grid-template-columns: 1.2em minmax(0, auto) minmax(0, 1fr) auto; column-gap: 0.6em; align-items: baseline; padding: 1px 0; }
+.cut-steps .is-next, .cut-size, .cut-time, .cut-note { color: var(--cut-dim, var(--text-tertiary)); }
+.cut-steps .is-done .cut-glyph { color: var(--cut-done, var(--success)); }
+.cut-steps .is-failed .cut-glyph, .cut-steps .is-failed .cut-what, .cut-note.is-failed { color: var(--cut-bad, var(--danger)); }
+.cut-steps .is-running .cut-what { font-weight: 600; }
+.cut-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cut-size { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cut-time { grid-column: 4; }
+.cut-bar { grid-column: 2 / -1; display: grid; grid-template-columns: minmax(0, 1fr) 3.2em; align-items: center; gap: 0.6em; margin: 3px 0 5px; background: none; }
+.cut-bar::before { content: ''; grid-area: 1 / 1; height: 6px; background: currentColor; opacity: 0.18; }
+.cut-bar i { grid-area: 1 / 1; height: 6px; background: currentColor; transition: width 300ms linear; }
+.cut-bar b { grid-area: 1 / 2; font-weight: 400; text-align: right; }
+.cut-note { margin: 12px 0 0; max-width: 620px; overflow-wrap: anywhere; }
+@container cut (max-width: 380px) {
+  .cut-steps li { grid-template-columns: 1.2em minmax(0, 1fr) auto; }
+  .cut-time { grid-column: 3; grid-row: 1; }
+  .cut-size { grid-column: 2 / -1; grid-row: 2; }
+}
+@media (prefers-reduced-motion: reduce) { .cut-bar i { transition: none; } }

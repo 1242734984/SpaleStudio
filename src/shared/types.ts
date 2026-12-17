@@ -170,13 +170,21 @@ export interface SshKeyMade {
   found: boolean;
 }
 
-/** A SpaleSpace open on another computer of this person; `terminals` are the ids of its terminals there. */
-export interface OtherSpace { id: string; name: string; terminals: string[] }
+/** A terminal of a SpaleSpace on another computer: the agent in it, when there is one, and what it is doing. */
+export interface OtherShell { id: string; name: string; cli: string | null; state: string | null }
+/** A SpaleSpace open on another computer of this person; `terminals` are the ids of its terminals there, `shells` what is known of each. */
+export interface OtherSpace { id: string; name: string; terminals: string[]; shells?: OtherShell[]; /** The Swarm it is, when it is one. */ swarm?: string | null }
+/** A chat on another computer of this person. */
+export interface OtherChat { id: string; title: string; provider: string | null; status: string | null; updatedAt: number | null }
 /**
- * A saved computer. `on`: it answered, and `spaces` is what is open there. Else why nothing is known: `off` or out of
- * reach, `quiet` (its SpaleStudio is closed), `old` (too old to say), `none` (no SpaleStudio there), `refused` (the sign-in).
+ * Another computer of this person. `on`: it answered, and `spaces` and `chats` are what is there. Else why nothing is
+ * known: `off` or out of reach, `quiet` (its SpaleStudio is closed), `old` (too old to say), `none` (no SpaleStudio
+ * there), `refused` (the sign-in). `known`: it is not saved here, only reached by an ssh before, this way.
  */
-export interface OtherComputer { id: string; name: string; state: 'on' | 'off' | 'quiet' | 'old' | 'none' | 'refused'; spaces: OtherSpace[] }
+export interface OtherComputer {
+  id: string; name: string; state: 'on' | 'off' | 'quiet' | 'old' | 'none' | 'refused'; spaces: OtherSpace[];
+  chats?: OtherChat[]; version?: string; known?: { host: string; port: number; user: string };
+}
 
 export interface TerminalRemote {
   kind: 'ssh';
@@ -403,6 +411,9 @@ export interface CliPreparationProgress {
   phase: 'checking' | 'waiting' | 'downloading' | 'installing' | 'verifying' | 'ready' | 'failed';
   progress: number | null;
   progressKind: 'bytes' | 'steps' | null;
+  /** Of the download: what has arrived, and its whole size when the server told it. */
+  downloadedBytes?: number;
+  totalBytes?: number | null;
   version?: string;
   message?: string;
   errorCode?: string;
@@ -1578,7 +1589,7 @@ export interface IpcApi extends WorkflowAuthorityBridge {
   terminalSshConversations?: (id: string, computer: SshReach | null, keyFile: string) => Promise<SshConversationRun[]>;
   /** Which browser is which, on every computer of this person: with `others` those are asked, which takes seconds. */
   browserPlaces?: (others: boolean) => Promise<BrowserPlaces>;
-  /** The saved computers, what each is doing now and the SpaleSpaces open there. `again` also asks the ones left alone after they said no. */
+  /** This person's other computers, what each is doing now and the SpaleSpaces and chats there. `again` also asks the ones left alone after they said no. */
   otherSpaces?: (again: boolean) => Promise<{ computers: OtherComputer[] }>;
   /** The browsers of this computer alone, as another SpaleStudio of this person is told them. */
   ownBrowsers?: () => Promise<{ computer: string; browsers: Array<Pick<BrowserPlace, 'device' | 'browser' | 'profile' | 'tab'>> }>;
@@ -2084,6 +2095,8 @@ export interface IpcApi extends WorkflowAuthorityBridge {
   workspaceSave: (data: Partial<WorkspaceData>) => Promise<string>;
   workspaceSaveAs: (name: string, data: Partial<WorkspaceData>) => Promise<string>;
   workspaceRename: (id: string, name: string) => Promise<boolean>;
+  /** Writes one terminal's permission mode into its saved Space, found by its history key; false when nothing changed. */
+  workspaceTerminalMode?: (id: string, historyKey: string, mode: Pick<TerminalSession, 'autoAccept' | 'permission'>) => Promise<boolean>;
   workspaceLoad: (id: string) => Promise<WorkspaceData | null>;
   workspaceList: (projectId?: string | null) => Promise<RecentWorkspace[]>;
   workspacePresets: (projectId?: string | null) => Promise<Array<{ id: string; name: string; terminals: number }>>;

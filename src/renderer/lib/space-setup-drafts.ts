@@ -11,6 +11,8 @@ export interface SpaceWizardDraft {
   skipPermissions?: boolean;
   approval?: 'ask' | 'edits' | 'auto';
   agentView?: 'terminal' | 'chat';
+  /** The other computer it is being made for, by the id it is saved under. */
+  computer?: string | null;
 }
 export interface SpaceSetupDraft { id:string; value:SpaceWizardDraft }
 export interface SpaceSetupCatalog { drafts:SpaceSetupDraft[]; activeId:string|null }
@@ -28,7 +30,8 @@ function validDraft(value:unknown):value is SpaceWizardDraft {
     &&typeof d.isSwarm==='boolean'&&typeof d.swarmGoal==='string'
     &&(d.skipPermissions===undefined||typeof d.skipPermissions==='boolean')
     &&(d.approval===undefined||d.approval==='ask'||d.approval==='edits'||d.approval==='auto')
-    &&(d.agentView===undefined||d.agentView==='terminal'||d.agentView==='chat');
+    &&(d.agentView===undefined||d.agentView==='terminal'||d.agentView==='chat')
+    &&(d.computer===undefined||d.computer===null||typeof d.computer==='string');
 }
 export function loadSpaceSetupCatalog(projectId:string|null):SpaceSetupCatalog {
   const raw=loadDraft<SpaceSetupCatalog>(spaceSetupDraftKey(projectId),VERSION,projectId,Date.now(),Number.POSITIVE_INFINITY);

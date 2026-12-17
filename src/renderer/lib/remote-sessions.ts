@@ -3,8 +3,8 @@ import { AGENT_CLIS, agentDisplayName, looksBusy } from '../../shared/agent-clis
 import { promptForTail, type AgentPrompt } from '../../shared/agent-prompt';
 import { buildGridLayout, terminalInstances, useTerminalStore } from '../stores/terminal-store';
 import { useNotificationStore, type SpaleNotification } from '../stores/notification-store';
-import { useOpenWorkspacesStore } from '../stores/open-workspaces-store';
-import { useEnhancedWorkspaceStore } from '../stores/enhanced-workspace-store';
+import { ensureWorkspace, useOpenWorkspacesStore } from '../stores/open-workspaces-store';
+import { spaceNameError, useEnhancedWorkspaceStore } from '../stores/enhanced-workspace-store';
 import { useSwarmStore } from '../stores/swarm-store';
 import { useTerminalRemoteStore } from '../stores/terminal-remote-store';
 import { useSshLaunchStore } from './ssh-launch';
@@ -21,6 +21,7 @@ import { startTerminalWithAdmission } from './resource-command';
 import { detectShellsOnce } from './detected-shells';
 import { activityTextForDisplay } from './swarm/activity-text';
 import { startAgentTile, typeAtAgent } from './agent-tile';
+import { spacePermissionFor, spacePermissionLaunch, type SpacePermission } from './agent-launch-options';
 import { lastInformativeLine } from '../components/dashboard/dashboard-model';
 import type { HistoryMessage } from '../components/terminal/tile-chat-items';
 import { supportsNativeHistoryVerification } from './native-history-capabilities';
@@ -41,6 +42,7 @@ type Method = (p: Params, conn: number) => Promise<unknown> | unknown;
 const str = (value: unknown, most = 20_000): string => (typeof value === 'string' ? value.slice(0, most) : '');
 const sleep = (ms: number) => new Promise<void>((resolve) => { window.setTimeout(resolve, ms); });
 
+const PERMISSIONS: readonly SpacePermission[] = ['ask', 'edits', 'auto', 'skip'];
 const KEEP_MESSAGES = 600;
 const FIRST_READ_PAGES = 80;
 const LATER_READ_PAGES = 8;
@@ -589,6 +591,31 @@ export function remoteSessionMethods(helpers: { push: Push; requireFolder: (path
 
     'workspaces.list': async () => ({ workspaces: (await snapshot()).workspaces }),
 
+    'workspaces.rename': async (p) => {
+      const wanted = str(p.workspaceId, 200).trim();
+      const row = useOpenWorkspacesStore.getState().entries.find((entry) => entry.key === wanted);
+      if (!row) throw new Error('That workspace is not open here.');
+      const name = str(p.name, 60).trim();
+      if (!name) throw new Error('Give it a name.');
+      if (row.workspaceId) {
+        const taken = spaceNameError(name, row.workspaceId);
+        if (taken) throw new Error(taken);
+        if (!(await useEnhancedWorkspaceStore.getState().renameWorkspace(row.workspaceId, name))) throw new Error('The new name could not be saved.');
+      }
+      useOpenWorkspacesStore.getState().rename(row.key, name);
+      return { ok: true };
+    },
+
+    'workspaces.show': async (p) => {
+      const wanted = str(p.workspaceId, 200).trim();
+      const row = useOpenWorkspacesStore.getState().entries.find((entry) => entry.key === wanted);
+      if (!row) throw new Error('That workspace is not open here.');
+      if (!row.contents.includes('terminals')) throw new Error('That workspace has no terminals of its own.');
+      if (!(await ensureWorkspace(row.workspaceId))) throw new Error('That workspace could not be brought to the screen.');
+      useOpenWorkspacesStore.getState().activate(row.key);
+      return { ok: true };
+    },
+
     'sessions.list': async () => {
       watchTileConversations();
       return { sessions: (await snapshot()).sessions };
@@ -662,14 +689,24 @@ export function remoteSessionMethods(helpers: { push: Push; requireFolder: (path
       const effort = str(p.effort, 20).trim().toLowerCase();
       if (model && !/^[A-Za-z0-9][A-Za-z0-9._:/[\]-]{0,79}$/.test(model)) throw new Error('That model name has characters a command line cannot take.');
       if (effort && !/^[a-z]{2,12}$/.test(effort)) throw new Error('That effort level is not a plain word.');
+      const asked = str(p.permission, 10).trim();
+      if (asked && !PERMISSIONS.includes(asked as SpacePermission)) throw new Error(`permission is one of: ${PERMISSIONS.join(', ')}.`);
+      const permission = kind === 'agent' && asked ? spacePermissionFor(cli, asked as SpacePermission) : 'ask';
+      const allowed = spacePermissionLaunch(cli, permission);
       const launchArgs: string[] = [
+        ...(allowed?.args ?? []),
         ...(nativeId ? ['--session-id', nativeId] : []),
         ...(kind === 'agent' && model ? (cli === 'codex' || cli === 'gemini' ? ['-m', model] : ['--model', model]) : []),
         ...(kind === 'agent' && effort ? (cli === 'claude' ? ['--effort', effort] : cli === 'codex' ? ['-c', `model_reasoning_effort=${effort}`] : []) : []),
       ];
       const session = kind === 'terminal'
         ? await createTerminalSession({ cwd, ...(name ? { name } : {}), ...(shell ? { shell: shell.path, shellArgs: shell.kind === 'wsl' && shell.distro ? ['-d', shell.distro] : undefined } : {}) }, true)
-        : await createAgentSession({ cli, cwd, ...(name ? { name } : {}), ...(launchArgs.length ? { launchArgs } : {}) }, true);
+        : await createAgentSession({ cli, cwd, ...(name ? { name } : {}), ...(launchArgs.length ? { launchArgs } : {}), ...(allowed && Object.keys(allowed.env).length ? { env: allowed.env } : {}) }, true);
+      if (permission !== 'ask') {
+        const patch = permission === 'skip' ? { autoAccept: true } : { permission };
+        Object.assign(session, patch);
+        useTerminalStore.setState((s) => ({ sessions: s.sessions.map((x) => (x.id === session.id ? { ...x, ...patch } : x)) }));
+      }
       madeHeadless.add(session.id);
       keepOffscreenScreen(session.id, HEADLESS_COLS, HEADLESS_ROWS, kind === 'terminal' ? TERMINAL_SCROLLBACK : undefined);
       if (nativeId) namedConversations.set(session.id, { cli, nativeId });

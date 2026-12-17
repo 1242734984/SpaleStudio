@@ -26,6 +26,8 @@ const stubs={
 '/lib/open-spale-chat.ts':'export function openSpaleChat(id){window.__fixture.opens.push(id)}',
 '/lib/chat-folder.ts':'export async function resolveChatFolder(){return null}',
 '/components/browser/browser-store.ts':'export function useSuppressNativeOverlay(){}',
+'/components/layout/SidebarComputers.tsx':'export const ComputerMark=()=>null;export const useFolded=()=>[()=>false,()=>{}];',
+'/lib/other-spaces.ts':'export async function openThere(){};export async function keptComputer(){return null};export const shownComputers=()=>[];export const useOtherSpaces=Object.assign(()=>false,{getState:()=>({computers:[]}),setState(){}});export async function lookForOtherSpaces(){};',
 };
 if(!confirmationOnly)stubs['/stores/chat-delete-confirmation-store.ts']='export const confirmChatDeletion=(...args)=>window.spalestudio.showConfirmDialog(...args);';
 if(confirmationOnly)stubs['/components/browser/browser-store.ts']="import{create}from'zustand';import{useEffect}from'react';\n"+fs.readFileSync(path.join(repo,'src/renderer/components/browser/browser-store.ts'),'utf8').split('interface SuppressStore')[1].replace(/^/, 'interface SuppressStore');

@@ -162,7 +162,25 @@ The agent comes back in the permission mode it was in, also one changed in its o
 Code). The tile keeps the mode Claude Code's line under its input box shows (`readClaudeMode` in
 `src/renderer/lib/agent-screen.ts`, kept by `src/renderer/lib/agent-mode-memory.ts`): `autoAccept` for bypass,
 `permission` for auto and accept edits; plan mode keeps the one before it. A Swarm agent's mode stays the Swarm's.
+This is true of an agent started again by hand in the same terminal and of one over ssh, and the saved SpaleSpace is
+told too (`workspaceTerminalMode`), so one closed and opened later starts in it as well.
 `scripts/check-tile-mode-browser.cjs` holds this.
+
+## An agent whose CLI is being updated has its tile already
+
+An update of Codex takes minutes, so it never holds the other terminals back: an agent that needs one opens last
+(`agentUpdateUnderway` in `lib/resource-provider.ts`), and until then `workspace/CliUpdateTile.tsx` stands in the place
+its terminal gets. It shows what the updater reported and nothing else: the steps, the bytes, the speed. A step that was
+not reported is never drawn as done, and a bar never moves on its own. The tile is put in and replaced through the dock
+(`replaceTerminalCell`), so nobody's layout is laid out anew, and it is never saved as a terminal.
+`scripts/check-cli-update-tile-browser.cjs` holds this.
+
+## A terminal that cannot be measured is not scrolled
+
+xterm works out the place of its scrollbar from the height of a line. While a tile has no size that height is zero, and
+a scroll then leaves the view stuck: output arrives and is not drawn, and the wheel does nothing. So every live terminal
+goes through `holdUnmeasuredScroll` (`lib/terminal-io.ts`), which keeps such a scroll until there is a size.
+`scripts/check-frozen-view-browser.cjs` holds this.
 
 Hooks are an add-on and may be off, so the conversation is not learned from them alone. For the process the app
 sees as a terminal's agent (`terminal_runtime`), the agent's own files say which conversation it holds: Claude
@@ -252,13 +270,33 @@ and a question whose choices name a browser's id is drawn with them wherever an 
 the question itself, `TerminalBrowserAsk` in `terminal/TileAsk.tsx`). A choice goes only by the id, never by its
 words. `scripts/check-browser-answers-browser.cjs` holds this.
 
-The sidebar says it of SpaleSpaces too (`layout/SidebarComputers.tsx`, `lib/other-spaces.ts`): the ones here under
-"This computer", the ones open on the saved computers under that computer's name, and one whose terminals are all on
-another computer over ssh with that name under its own. `src-tauri/src/other_spaces.rs` asks the saved computers
-`workspaces.list`, a call that only reads, over ssh and with the token there. It opens no port, starts nothing there,
-takes over names and terminal ids but no folders, and does not knock again on a computer that has no SpaleStudio or
-refused the sign-in until the person asks. Off in Settings > SSH (`otherComputersSpaces`).
-`scripts/check-other-spaces-browser.cjs` holds the interface half.
+The sidebar says it of SpaleSpaces and chats too (`layout/SidebarComputers.tsx`, `chat/SidebarChats.tsx`,
+`lib/other-spaces.ts`): the ones here under "This computer", then every other computer with its own, where a SpaleSpace
+made here whose terminals are all on that computer stands as well. A computer stays in the list when it is off, closed or
+too old, with the reason; it is never just missing. `src-tauri/src/other_spaces.rs` asks them over ssh and with the token
+there, only calls that read (`workspaces.list`, `sessions.list`, `overview`, `app.info`). It opens no port, starts nothing
+there, takes over names, agents and what they are doing but no folders, and does not knock again on a computer that has no
+SpaleStudio or refused the sign-in until the person asks. A computer that an ssh from here already reaches but that is not
+saved is shown too (`known`), and is saved the first time something is done with it. Off in Settings > SSH
+(`otherComputersSpaces`). `scripts/check-other-spaces-browser.cjs` holds the interface half.
+
+## Another computer looks like this one
+
+A SpaleSpace on another computer is made, opened and edited with what a SpaleSpace here is. There is no second window,
+wizard or list for it:
+
+- "New SpaleSpace on X" is the Edit SpaleSpace menu (`workspace/WorkspaceEditor.tsx` with `there`), with the agents that
+  computer has and a folder picked among its own (`pickFolder` with `there`, `lib/space-on-computer.ts`). What it opens is
+  a SpaleSpace of this computer whose terminals are ssh tiles.
+- A SpaleSpace open in the SpaleStudio there is a page in the main area (`workspace/RemoteStudio.tsx`, state in
+  `stores/remote-studio-store.ts`), with its terminals as live tiles drawn like the ones here (`workspace/RemoteTiles.tsx`)
+  and the same menu for editing (`workspace/RemoteSpaceEditor.tsx`), which opens and closes terminals there through the
+  protocol. That SpaleStudio opens a terminal only in the SpaleSpace on its screen, so the menu brings it to the front
+  there first (`workspaces.show`). Going to anything of this computer leaves the page.
+- The SpaleStudio there may be older. What it cannot do is left out of the menu with the reason (`canEditFully`), never
+  offered and ignored.
+
+`scripts/check-remote-page-browser.cjs` holds this.
 
 Claude Code reads only the first 2 KB of a server's instructions, and Codex shows its model only the first 240
 characters or so. So the line stands first, with what matters most at its start, and a new sentence takes the place

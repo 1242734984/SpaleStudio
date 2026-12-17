@@ -43,13 +43,14 @@ window.spalestudio=new Proxy({},{get(_,key){if(typeof key!=='string'||key==='the
 const {useTerminalStore,terminalInstances}=await import('/stores/terminal-store.ts');f.store=useTerminalStore;
 f.lib=await import('/lib/chat-deck.ts');
 const {useDockStore}=await import('/stores/dock-store.ts');
-const sync=new Function('sessions','activeId','detachedPanels','prevSessionIdsRef','useDockStore','syncChatDeckBlock','return '+${JSON.stringify(effectCode)});
+f.space=await import('/stores/space-launch-store.ts');
+const sync=new Function('sessions','activeId','detachedPanels','prevSessionIdsRef','useDockStore','syncChatDeckBlock','useSpaceLaunchStore','withWaitingTiles','waitingTileTakenBy','return '+${JSON.stringify(effectCode)});
 const previous={current:[]};const e=React.createElement;
 const agent=(id,name,cliId)=>({id,type:'agent',name,cliId,cwd:'D:/fixture',shell:'pwsh.exe',createdAt:1,isActive:true,archiveId:'arch-'+id});
 useTerminalStore.setState({sessions:[agent('a','Coordinator','claude'),agent('b','Builder','claude'),agent('c','Reviewer','codex'),agent('d','Scout','opencode'),
  {id:'s',type:'terminal',name:'Shell',cwd:'D:/fixture',shell:'pwsh.exe',createdAt:1,isActive:true}],activeId:'a'});
 const {DockLayout}=await import('/components/dock/DockLayout.tsx');
-function Sync(){const sessions=useTerminalStore(s=>s.sessions),activeId=useTerminalStore(s=>s.activeId);React.useEffect(()=>{sync(sessions,activeId,{},previous,useDockStore,f.lib.syncChatDeckBlock);},[sessions,activeId]);return null;}
+function Sync(){const sessions=useTerminalStore(s=>s.sessions),activeId=useTerminalStore(s=>s.activeId);React.useEffect(()=>{sync(sessions,activeId,{},previous,useDockStore,f.lib.syncChatDeckBlock,f.space.useSpaceLaunchStore,f.space.withWaitingTiles,f.space.waitingTileTakenBy);},[sessions,activeId]);return null;}
 createRoot(document.getElementById('root')).render(e(React.Fragment,null,e(Sync),e('div',{className:'app-content',style:{position:'relative',width:'100%',height:'100%'}},e(DockLayout,{onRequestNewTerminal:()=>{}}))));
 const panels=id=>[...document.querySelectorAll('.terminal-panel[data-session-id="'+id+'"]')];
 /** Where a session's terminal stands now: among the chat tabs or in the grid, and how big its box is there. */

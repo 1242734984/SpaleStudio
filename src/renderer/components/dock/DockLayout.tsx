@@ -31,6 +31,8 @@ import { useFileExplorerStore, type OpenFile } from '../../stores/file-explorer-
 import { useEditorAssistStore } from '../../stores/editor-assist-store';
 import { TerminalPanel } from '../terminal/TerminalPanel';
 import { renderPanelComponent, getPanelTitle } from './panel-factory';
+import { CliUpdateTile } from '../workspace/CliUpdateTile';
+import { isWaitingTile } from '../../stores/space-launch-store';
 import { tr, translateValue, useLanguage } from '../../lib/i18n-runtime';
 import { confirmUnsavedChanges } from '../common/UnsavedChangesDialog';
 import { getExtensionPanel } from '../../extensions/registry';
@@ -221,7 +223,7 @@ const DockPanelFocus: React.FC<{ model: Model; node: TabNode; children: React.Re
       if (!parent.isActive()) model.doAction(Actions.setActiveTabset(parent.getId(), node.getWindowId()));
       const component = node.getComponent();
       const config = node.getConfig() || {};
-      if ((component === 'terminal' || component === 'agent') && config.sessionId) {
+      if ((component === 'terminal' || component === 'agent') && config.sessionId && !isWaitingTile(config.sessionId)) {
         const terminals = useTerminalStore.getState();
         if (terminals.activeId !== config.sessionId) terminals.setActive(config.sessionId);
       }
@@ -468,7 +470,7 @@ export const DockLayout: React.FC<DockLayoutProps> = ({ onRequestNewTerminal, on
       onRequestNewTerminal,
       onDetach: handleDetach,
       onUndockPanel: component === 'editor' ? handleUndockEditor : undefined,
-      missingSession: (
+      missingSession: isWaitingTile(config.sessionId) ? <CliUpdateTile tileId={config.sessionId} /> : (
         <div className="dock-empty-panel">
           <Loader2 size={24} className="spin" opacity={0.5} />
         </div>

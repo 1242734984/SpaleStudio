@@ -225,6 +225,26 @@ function applyTerminalViewport(term: Terminal, viewport: TerminalViewport, locat
   }
   term.scrollToLine(line);
 }
+type TerminalCore = { viewport?: { _currentRowHeight?: number; _ignoreNextScrollEvent?: boolean }; buffer?: { ydisp: number; ybase: number } };
+const terminalCore = (term: Terminal): TerminalCore | undefined => (term as unknown as { _core?: TerminalCore })._core;
+// A reset leaves xterm without a row height until its next frame. A scroll in that gap is divided by zero:
+// the first shown line becomes NaN, every later draw throws, and the view stays frozen.
+export function holdUnmeasuredScroll(term: Terminal, host: HTMLElement): () => void {
+  const hold = (event: Event) => {
+    if (!(event.target instanceof Element) || (event.type === 'scroll' && !event.target.classList.contains('xterm-viewport'))) return;
+    healTerminalViewport(term);
+    const viewport = terminalCore(term)?.viewport;
+    if (viewport?._currentRowHeight === 0 && !(event.type === 'scroll' && viewport._ignoreNextScrollEvent)) event.stopImmediatePropagation();
+  };
+  for (const type of ['scroll', 'wheel']) host.addEventListener(type, hold, true);
+  return () => { for (const type of ['scroll', 'wheel']) host.removeEventListener(type, hold, true); };
+}
+export function healTerminalViewport(term: Terminal): void {
+  const buffer = terminalCore(term)?.buffer;
+  if (!buffer || Number.isFinite(buffer.ydisp)) return;
+  buffer.ydisp = buffer.ybase;
+  term.refresh(0, term.rows - 1);
+}
 const viewportGuards = new WeakMap<Terminal, { interaction: number; settled: () => void; dispose: () => void }>();
 export const terminalViewportInteraction = (term: Terminal): number => viewportGuards.get(term)?.interaction ?? 0;
 export function guardTerminalViewport(term: Terminal, host: HTMLElement): () => void {
@@ -264,6 +284,7 @@ export function guardTerminalViewport(term: Terminal, host: HTMLElement): () => 
     preserveTerminalViewport(term, () => {}, true);
   });
   observer.observe(host);
+  const releaseHold = holdUnmeasuredScroll(term, host);
   host.addEventListener('scroll', onScroll, true);
   xtermViewport?.addEventListener('scroll', onScrolled);
   for (const type of ['wheel', 'keydown']) host.addEventListener(type, onIntent, true);
@@ -275,6 +296,7 @@ export function guardTerminalViewport(term: Terminal, host: HTMLElement): () => 
     dispose: () => {
       observer.disconnect();
       if (frame) view.cancelAnimationFrame(frame);
+      releaseHold();
       host.removeEventListener('scroll', onScroll, true);
       xtermViewport?.removeEventListener('scroll', onScrolled);
       for (const type of ['wheel', 'keydown']) host.removeEventListener(type, onIntent, true);
@@ -293,6 +315,7 @@ export function preserveTerminalViewport(term: Terminal, change: () => void, set
   const previous = viewportRepairs.get(term);
   previous?.restore();
   previous?.dispose();
+  healTerminalViewport(term);
   const viewport = captureTerminalViewport(term);
   const buffer = term.buffer.active;
   const marker = !viewport.following && buffer.type === 'normal'

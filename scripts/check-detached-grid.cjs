@@ -5,7 +5,7 @@ let effect;function walk(n){if(ts.isCallExpression(n)&&n.expression.getText(ast)
 const code=ts.transpileModule('('+effect.getText(ast)+')()',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 let grid=[],auto=true;const dock={hasTerminalCells:()=>grid.length>0,isAutoGrid:()=>auto,arrangeTerminalGrid:items=>grid=items.map(x=>x.sessionId),removeTerminalCell:id=>grid=grid.filter(x=>x!==id),addTerminalToGrid:item=>grid.push(item.sessionId)};
 let runs=0,settled=0;
-const context={sessions:[{id:'rex'},{id:'finn'}],activeId:'rex',detachedPanels:{},prevSessionIdsRef:{current:[]},useDockStore:{getState:()=>dock},syncChatDeckBlock:()=>{settled++}};
+const context={sessions:[{id:'rex'},{id:'finn'}],activeId:'rex',detachedPanels:{},prevSessionIdsRef:{current:[]},useDockStore:{getState:()=>dock},syncChatDeckBlock:()=>{settled++},useSpaceLaunchStore:{getState:()=>({launch:null})},withWaitingTiles:items=>items,waitingTileTakenBy:()=>undefined};
 const run=()=>{runs++;return vm.runInNewContext(code,context)};const equal=x=>assert.deepEqual(Array.from(grid),x);
 run();equal(['rex','finn']);
 context.detachedPanels={rex:{component:'terminal',config:{sessionId:'rex'}}};run();equal(['finn']);

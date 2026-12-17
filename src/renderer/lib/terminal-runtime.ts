@@ -38,7 +38,7 @@ function adoptRecovered(previous: TerminalSession, native: TerminalSession, oldA
     historyArchiveIds: ancestors, type: 'terminal', name: 'Terminal', isActive: true,
     cliId: undefined, resumeCliId: undefined, resourceProvider: undefined,
     agentId: undefined, agentAvatar: undefined, conversationId: undefined,
-    autoAccept: false, guiMode: false, restoringConversation: false, historyBindingValid: false,
+    autoAccept: false, permission: undefined, guiMode: false, restoringConversation: false, historyBindingValid: false,
     runtimeState: 'shell', runtimeProcessId: undefined, runtimeNamedProcessId: undefined,
     runtimePreviousName: previous.type === 'agent' ? previous.name : previous.runtimePreviousName,
   };

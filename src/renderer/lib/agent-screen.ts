@@ -348,6 +348,8 @@ export function forgetAgentScreen(id: string): void {
 
 /** Output is read once it has been still this long: a screen is drawn in bursts, and a burst is read once. */
 const SETTLE_MS = 300;
+/** A working agent redraws its spinner without a pause: its mode line is read this often all the same. */
+const BUSY_MS = 1500;
 /** Rows above the screen read for Claude Code's header, which the classic renderer soon scrolls up. */
 const ABOVE = 12;
 
@@ -397,6 +399,16 @@ function readScreen(id: string, term: Terminal): void {
   }
 }
 
+/** Claude Code's mode alone, while its screen is still being drawn: one line of its own frame, or nothing. */
+function readMode(id: string, term: Terminal): void {
+  if (runs.get(id)?.cli !== 'claude') return;
+  const buffer = term.buffer.active;
+  const screen: string[] = [];
+  for (let y = 0; y < term.rows; y++) screen.push(textOf(buffer.getLine(buffer.baseY + y)));
+  const mode = readClaudeMode(screen, term.cols);
+  if (mode) said(id, 'claude', { mode }, false);
+}
+
 interface Watch { term: Terminal; dispose: () => void }
 const watches = new Map<string, Watch>();
 
@@ -416,16 +428,24 @@ export function watchAgentScreen(id: string, term: Terminal, options?: { replayi
   const disposables: IDisposable[] = [];
   let timer: ReturnType<typeof setTimeout> | null = null;
   let due = 0;
+  let unread = 0;
   const fire = () => {
     const wait = due - Date.now();
-    if (wait > 0) { timer = setTimeout(fire, wait); return; }
+    if (wait > 0) {
+      if (Date.now() - unread >= BUSY_MS) {
+        unread = Date.now();
+        try { readMode(id, term); } catch { /* the view was disposed before it was unwatched */ }
+      }
+      timer = setTimeout(fire, wait);
+      return;
+    }
     timer = null;
     try { readScreen(id, term); } catch { /* the view was disposed before it was unwatched */ }
   };
   const arm = () => {
     if (!runs.has(id)) return;
     due = Date.now() + SETTLE_MS;
-    if (!timer) timer = setTimeout(fire, SETTLE_MS);
+    if (!timer) { unread = Date.now(); timer = setTimeout(fire, SETTLE_MS); }
   };
   disposables.push(term.parser.registerOscHandler(7501, (data) => {
     const signal = replaying() ? null : statusSignal(data);

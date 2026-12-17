@@ -3,12 +3,13 @@ import { Check, PanelsTopLeft, TerminalSquare } from 'lucide-react';
 import { getAgentCli } from '../../../shared/agent-clis';
 import type { CliPreparationProgress } from '../../../shared/types';
 import '../swarm/swarm-launch.css';
-import { dismissSpaceLaunch, updateSpaceLaunchRow, useSpaceLaunchStore, spaceLaunchVisible, type SpaceTerminalPhase } from '../../stores/space-launch-store';
+import { dismissSpaceLaunch, viewSpaceTerminals, updateSpaceLaunchRow, useSpaceLaunchStore, spaceLaunchVisible, type SpaceTerminalPhase } from '../../stores/space-launch-store';
 import { useOpenWorkspacesStore } from '../../stores/open-workspaces-store';
 import { useDestinationStore } from '../../stores/destination-store';
 import { useProjectStore } from '../../stores/project-store';
 import { useTerminalStore } from '../../stores/terminal-store';
 import { useFloatingStore } from '../../stores/floating-store';
+import { megabytes } from '../../stores/cli-preparation-store';
 
 const words: Record<SpaceTerminalPhase, string> = { pending: 'Waiting', preparing: 'Preparing agent...', queued: 'Queued', starting: 'Starting terminal...', conversation: 'Restoring conversation...', history: 'Restoring terminal history...', ready: 'Ready', failed: 'Could not open', closed: 'Closed', detached: 'In a separate window' };
 const stateOf = (phase: SpaceTerminalPhase) => phase === 'pending' ? 'pending' : phase === 'failed' ? 'failed' : ['ready', 'closed', 'detached'].includes(phase) ? 'done' : 'running';
@@ -23,6 +24,9 @@ const preparationAction = (preparation: CliPreparationProgress): string => {
 const preparationDetail = (preparation: CliPreparationProgress): string => {
   const phase = { checking: 'Checking for updates', waiting: 'Waiting for update', downloading: 'Downloading', installing: 'Installing', verifying: 'Verifying', ready: 'Ready', failed: 'Update failed' }[preparation.phase];
   const percent = preparationPercent(preparation);
+  if (preparation.phase === 'downloading' && preparation.downloadedBytes !== undefined && preparation.totalBytes) {
+    return `${megabytes(preparation.downloadedBytes)} of ${megabytes(preparation.totalBytes)} \u00b7 ${percent ?? 0}%`;
+  }
   return percent === null ? phase : `${phase} \u00b7 ${percent}%${preparation.progressKind === 'steps' ? ' of steps' : ''}`;
 };
 
@@ -80,7 +84,7 @@ export const SpaceLaunchScreen: React.FC = () => {
         <div className="ssl-progress-row"><span>{finished} of {launch.rows.length} terminals · {seconds}s</span><span>{percent}%</span></div>
       </div>}
       {failed && <p className="ssl-alert" role="alert">Open the terminals to review what happened.</p>}
-      <button type="button" className="ssl-link" onClick={() => dismissSpaceLaunch(launch.token)}>View terminals</button>
+      <button type="button" className="ssl-link" onClick={() => viewSpaceTerminals(launch.token)}>View terminals</button>
     </div>
   </div>;
 };

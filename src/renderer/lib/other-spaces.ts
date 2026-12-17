@@ -1,9 +1,12 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import type { OtherComputer } from '../../shared/types';
+import type { OtherComputer, OtherSpace } from '../../shared/types';
 import type { SshComputer } from './ssh-computers';
 import type { TerminalRemoteEntry } from '../stores/terminal-remote-store';
 import { useSettingsStore } from '../stores/settings-store';
+import { saveSshComputer, sshComputer } from '../stores/ssh-computers-store';
+import { useRemoteStudio, type RemotePick } from '../stores/remote-studio-store';
+import { useToastStore } from '../stores/toast-store';
 
 // The SpaleSpaces open on the person's other computers, as the sidebar shows them beside the ones here. The native
 // side asks the saved computers over ssh (`src-tauri/src/other_spaces.rs`); this only keeps what they said.
@@ -52,8 +55,37 @@ export function lookForOtherSpaces(again = false): Promise<void> {
   return round;
 }
 
-export const showsOtherSpaces = (settings: { otherComputersSpaces?: boolean; sshComputers?: SshComputer[] }): boolean =>
-  settings.otherComputersSpaces !== false && !!settings.sshComputers?.length;
+export const showsOtherSpaces = (settings: { otherComputersSpaces?: boolean }): boolean => settings.otherComputersSpaces !== false;
+
+/** A computer as the sidebar has it: what it answered, or that it is being asked for the first time. */
+export type ShownComputer = Omit<OtherComputer, 'state'> & { state: OtherComputer['state'] | 'asking' };
+
+/** The saved computers in the order they were saved, each also while it is asked, off or closed; then the ones only an ssh from here knows. */
+export function shownComputers(saved: readonly SshComputer[], told: readonly OtherComputer[], asked: boolean): ShownComputer[] {
+  const mine = saved.map((one): ShownComputer | null => told.find((row) => row.id === one.id)
+    ?? (asked ? null : { id: one.id, name: one.name, state: 'asking', spaces: [] }));
+  return [...mine.filter((row): row is ShownComputer => !!row), ...told.filter((row) => !saved.some((one) => one.id === row.id))];
+}
+
+/** A computer only an ssh from here knew is saved under its own name the first time something is done with it. */
+export async function keptComputer(computer: Pick<ShownComputer, 'id' | 'name' | 'known'>): Promise<SshComputer | null> {
+  const saved = sshComputer(computer.id);
+  if (saved || !computer.known) return saved ?? null;
+  const { host, port, user } = computer.known;
+  const same = useSettingsStore.getState().settings.sshComputers?.find((one) => one.host.toLowerCase() === host.toLowerCase() && (one.port ?? 22) === port);
+  if (same) return same;
+  const where = `${user ? `${user}@` : ''}${host}`;
+  const result = await saveSshComputer({ name: computer.name, address: port === 22 ? where : `ssh -p ${port} ${where}`, password: '' });
+  if ('error' in result) { useToastStore.getState().addToast('error', result.error); return null; }
+  useOtherSpaces.setState((s) => ({ computers: s.computers.map((row) => (row.id === computer.id ? (({ known: _was, ...rest }) => ({ ...rest, id: result.computer.id }))(row) : row)) }));
+  return result.computer;
+}
+
+/** Opens a page of that computer here: one of its SpaleSpaces, a chat, or all of it. */
+export async function openThere(computer: ShownComputer, space?: OtherSpace | null, pick?: RemotePick): Promise<void> {
+  const saved = await keptComputer(computer);
+  if (saved) useRemoteStudio.getState().open(saved, space, pick);
+}
 
 /** Keeps the list up to date for as long as the sidebar is there and the window is on the screen. */
 export function useOtherSpacesWatch(): boolean {

@@ -20,11 +20,33 @@ export function resolveAgentCli(cli: string) {
 type PreparationListener = (progress: CliPreparationProgress) => void;
 const preparations = new Map<string, { promise: Promise<CliResolveResult>; listeners: Set<PreparationListener>; progress: CliPreparationProgress }>();
 let lastPreparationWarning = '';
+/** An update waited for by whoever opens several terminals is not checked for again by the terminal that then opens. */
+const PREPARED_MS = 10_000;
+const prepared = new Map<string, { result: CliResolveResult; at: number }>();
+
+/** True as soon as the CLI is found to need an update, which takes minutes; false once it can be started as it is. */
+export function agentUpdateUnderway(cli: string, onProgress?: PreparationListener): Promise<boolean> {
+  if (providerBin(cli) !== 'codex' || !window.spalestudio.cliPrepareLaunch) return Promise.resolve(false);
+  return new Promise(resolve => {
+    agentUpdateFinished(cli, progress => { onProgress?.(progress); if (progress.state === 'updating') resolve(true); })
+      .then(() => resolve(false));
+  });
+}
+/** Waits for the CLI to be ready or to have failed. What went wrong is told when its terminal is opened. */
+export async function agentUpdateFinished(cli: string, onProgress?: PreparationListener): Promise<void> {
+  try {
+    const result = await prepareAgentCli(cli, onProgress);
+    if (!('error' in result)) prepared.set(providerBin(cli), { result, at: Date.now() });
+  } catch { }
+}
 
 export async function prepareAgentCli(cli: string, onProgress?: PreparationListener): Promise<CliResolveResult> {
   const bin = providerBin(cli);
   if (bin !== 'codex' || !window.spalestudio.cliPrepareLaunch) return resolveAgentCli(cli);
   let flight = preparations.get(bin);
+  const ready = prepared.get(bin);
+  if (!flight && ready && Date.now() - ready.at < PREPARED_MS) return ready.result;
+  prepared.delete(bin);
   if (!flight) {
     const startedAt = Date.now();
     const current = { promise: null! as Promise<CliResolveResult>, listeners: new Set<PreparationListener>(),

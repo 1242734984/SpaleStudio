@@ -115,11 +115,14 @@ export async function openSshSession(
   permission?: SpacePermission,
   /** The terminal comes back: into the folder it was in, and its agent into the conversation it held. */
   back?: { folder?: string; conversation?: string },
+  /** Where a new terminal starts there, and what it runs when it is no agent. */
+  at?: { folder?: string; run?: string },
 ): Promise<TerminalSession> {
   const project = captureWorkspaceProjectContext(!!options.signal);
   const computer = await withAccount(saved);
   if (!project.isCurrent() || options.signal?.aborted) throw new DOMException('Terminal launch cancelled: project changed', 'AbortError');
-  const folder = back?.folder ? folderToReturnTo(back.folder) : undefined;
+  const wanted = back?.folder ?? at?.folder;
+  const folder = wanted ? folderToReturnTo(wanted) : undefined;
   // In a folder that cannot be typed back its agent would start in another one: the shell is opened by itself.
   const cli = cliId && cliId !== SSH_PLAIN && folder !== null ? getAgentCli(cliId) : undefined;
   const admin = computer.admin ? await adminAllowed(computer, cli?.id) : false;
@@ -133,7 +136,7 @@ export async function openSshSession(
   if (start.continuing) continuing.set(key, session.id);
   const launch: SshLaunch = {
     computerId: computer.id, password: !!computer.password,
-    command: start.command,
+    command: cli ? start.command : at?.run?.trim() || null,
     ...(start.fallback ? { fallback: start.fallback } : {}),
     ...(start.conversation ? { conversation: start.conversation } : {}),
     ...(folder ? { folder } : {}),

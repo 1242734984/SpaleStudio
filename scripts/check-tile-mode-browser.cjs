@@ -68,6 +68,59 @@ module.exports = async function runTileMode({client,check,until,delay,results}) 
   await check('a Swarm agent\'s terminal is left to the Swarm', `__fixture.tile()===${JSON.stringify(tile({autoAccept:false,permission:null}))}`);
   await client.evaluate(`__fixture.swarmStore.setState(s=>{const swarms={...s.swarms};delete swarms.fixture;return{swarms};})`);
 
+  // Ctrl+C, then `claude` typed again in the same terminal: its mode is on the screen before the app knows that an
+  // agent runs there (the runtime is asked once a second).
+  await client.evaluate(`(async()=>{const f=__fixture;f.runtime=await import('/lib/terminal-runtime.ts');let process=100;
+    const live=()=>f.store.getState().sessions.find(x=>x.id===f.session.id);
+    f.shell=()=>f.runtime.applyTerminalRuntimeSnapshots([{id:f.session.id,archiveId:live().archiveId,state:'shell',processId:1}]);
+    f.agent=()=>f.runtime.applyTerminalRuntimeSnapshots([{id:f.session.id,archiveId:live().archiveId,state:'agent',cliId:'claude',processId:++process}]);
+    f.kind=()=>live().type;})()`);
+  const retype = async (mode) => {
+    await client.evaluate(`__fixture.output('\\x1b]0;PowerShell\\x07\\x1b[2J\\x1b[HPS> ');__fixture.frames()`); await delay(SETTLED);
+    await client.evaluate('__fixture.shell()');
+    await check('after Ctrl+C the terminal keeps no mode of the agent that left', `__fixture.kind()==='terminal'&&__fixture.tile()===${JSON.stringify(tile({autoAccept:false,permission:null}))}`);
+    await client.evaluate(`__fixture.output('\\x1b]0;Claude Code\\x07');__fixture.frames()`);
+    await show(line[mode]);
+    await client.evaluate('__fixture.agent()'); await delay(60);
+  };
+  await show(line.manual); await show(line.skip);
+  await retype('auto');
+  await check('claude typed again and starting in auto mode: the tile keeps auto', `__fixture.kind()==='agent'&&__fixture.tile()===${JSON.stringify(tile({autoAccept:false,permission:'auto'}))}`);
+  await retype('auto');
+  await check('typed again in the same mode: still auto', `__fixture.tile()===${JSON.stringify(tile({autoAccept:false,permission:'auto'}))}`);
+  await retype('skip');
+  await check('typed again with bypass permissions: the tile keeps bypass', `__fixture.tile()===${JSON.stringify(tile({autoAccept:true,permission:null}))}`);
+  await retype('manual');
+  await check('typed again in manual mode: nothing automatic is kept', `__fixture.tile()===${JSON.stringify(tile({autoAccept:false,permission:null}))}`);
+
+  // A working agent redraws without a pause: Shift+Tab is kept while it works, not only once it is done.
+  await show(line.skip);
+  await client.evaluate(`(()=>{const f=__fixture;let n=0;f.busy=setInterval(()=>f.claude(${JSON.stringify(line.auto + ' · esc to interrupt')},{above:['  Working… '+(++n)]}),80);})()`);
+  await delay(2600);
+  await check('a mode changed while the agent works is kept before it is done', `__fixture.tile()===${JSON.stringify(tile({autoAccept:false,permission:'auto'}))}`);
+  await client.evaluate('clearInterval(__fixture.busy)');
+
+  // Its saved SpaleSpace is told the mode it stays in: that record is what a Space closed and opened again starts from.
+  await client.evaluate(`(()=>{const f=__fixture;f.told=[];window.spalestudio.workspaceTerminalMode=async(...args)=>{f.told.push(args);return true;};
+    f.store.setState(s=>({sessions:s.sessions.map(x=>x.id===f.session.id?{...x,workspaceId:'space-one',historyKey:'key-one'}:x)}));})()`);
+  await show(line.skip); await delay(700);
+  await check('the saved Space is told of bypass', `JSON.stringify(__fixture.told)==='[["space-one","key-one",{"autoAccept":true}]]'`);
+  await client.evaluate('__fixture.told.length=0');
+  for (const mode of ['manual','edits']) { await client.evaluate(`__fixture.claude(${JSON.stringify(line[mode])});__fixture.frames()`); await delay(360); }
+  await show(line.auto); await delay(700);
+  await check('passing through the modes writes only the one it stays in', `JSON.stringify(__fixture.told)==='[["space-one","key-one",{"autoAccept":false,"permission":"auto"}]]'`);
+  await client.evaluate('__fixture.told.length=0');
+  await retype('manual'); await delay(700);
+  await check('claude typed again in manual mode: the saved Space does not keep the mode before it', `JSON.stringify(__fixture.told)==='[["space-one","key-one",{"autoAccept":false}]]'`);
+
+  // Claude Code on another computer runs inside a terminal here.
+  await client.evaluate(`__fixture.store.setState(s=>({sessions:s.sessions.map(x=>x.id===__fixture.session.id?{...x,type:'terminal',cliId:undefined,ssh:{computer:'one',cli:'claude'},autoAccept:true,permission:undefined}:x)}))`);
+  await show(line.manual); await show(line.auto);
+  await check('Claude Code over ssh: the tile keeps the mode it was changed to', `__fixture.tile()===${JSON.stringify(tile({autoAccept:false,permission:'auto'}))}`);
+  await client.evaluate(`__fixture.store.setState(s=>({sessions:s.sessions.map(x=>x.id===__fixture.session.id?{...x,ssh:undefined,permission:undefined}:x)}))`);
+  await show(line.skip);
+  await check('a plain terminal keeps no mode', `__fixture.tile()===${JSON.stringify(tile({autoAccept:false,permission:null}))}`);
+
   assert.deepEqual(results.errors, [], 'No browser runtime exceptions');
   assert.deepEqual(results.failures, [], 'All tile mode assertions passed');
   results.pass = true;

@@ -96,7 +96,7 @@ async function main(){
  if(file.endsWith('/stores/space-stage-store.ts')||file.endsWith('/stores/stage-store.ts'))return null;
  if(file.includes('/stores/')&&file.endsWith('.ts'))return stub(file);
  if(file.endsWith('/lib/surfaces.ts'))return modeStub;
- if(file.endsWith('/workspace/use-agent-availability.ts'))return'export const useAgentAvailability=()=>null;';
+ if(file.endsWith('/workspace/use-agent-availability.ts'))return'export const useAgentAvailability=()=>null;export const useAgentsThere=()=>({available:null,asking:false,error:null});';
  if(file.endsWith('/browser/browser-store.ts'))return fill('export const useSuppressNativeOverlay=()=>{};',file);
  if(file.endsWith('/common/FolderPicker.tsx'))return'export const pickFolder=async()=>"D:/fixture";';
  if(file.endsWith('/lib/swarm/fs.ts'))return'export const homeDir=async()=>"D:/fixture-home";export const writeFile=async()=>{window.__fixture.forbidden.push("writeFile");throw Error("Forbidden test IO")};';

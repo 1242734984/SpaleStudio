@@ -14,7 +14,7 @@ import { installRemoteBrowserLinks } from './lib/browser/remote-browser-links';
 import { pageBootSessionSweep, sweepBootSessions } from './lib/boot-session-sweep';
 import { SpaceLaunchScreen } from './components/workspace/SpaceLaunchScreen';
 import { CliPreparationNotice } from './components/common/CliPreparationNotice';
-import { beginSpaceLaunch, bindSpaceTerminal, updateSpaceLaunchRow, updateSpaceCliPreparation, finishSpaceLaunch, dismissSpaceLaunch, useSpaceLaunchStore } from './stores/space-launch-store';
+import { beginSpaceLaunch, bindSpaceTerminal, updateSpaceLaunchRow, updateSpaceCliPreparation, finishSpaceLaunch, dismissSpaceLaunch, useSpaceLaunchStore, waitingTileId, waitingTileTakenBy, waitingTilesKey, withWaitingTiles, inOrderOf } from './stores/space-launch-store';
 import { captureApplicationError } from './lib/application-diagnostics';
 import { technicalDetails } from './lib/diagnostic-details';
 import { hasSavedOpenRows, restoredWorkspaceId, selectProjectWorkspace } from './lib/project-workspace-restore';
@@ -62,6 +62,7 @@ import { resolveSavedTerminal, savedAgentContinuation, applySavedTerminalIdentit
 import { openSshSession, openTypedSshSession } from './lib/ssh-open';
 import { installRemoteControl } from './lib/remote-control';
 import { RemoteStudio } from './components/workspace/RemoteStudio';
+import { useRemoteStudio } from './stores/remote-studio-store';
 import { SSH_PLAIN } from './lib/ssh-computers';
 import { sshComputers } from './stores/ssh-computers-store';
 import { resumeAgentHistory } from './lib/resume-agent-history';
@@ -108,7 +109,7 @@ import { cleanupProjectRendererResources } from './lib/project-renderer-resource
 import { useExtensionsStore } from './stores/extensions-store';
 import { getAllExtensionManifests } from './extensions/registry';
 import { useShortcuts } from './hooks/useShortcuts';
-import { prepareAgentCli, buildResourceProfile, resolvedTerminalLaunch } from './lib/resource-provider';
+import { agentUpdateFinished, agentUpdateUnderway, prepareAgentCli, buildResourceProfile, resolvedTerminalLaunch } from './lib/resource-provider';
 import { spacePermissionFor, spacePermissionLaunch } from './lib/agent-launch-options';
 import { properName, createQueuedTerminal, createTerminalSession, createAgentSession as createCliAgentSession, createSplitSession, CliNotFoundError } from './lib/create-terminal-session';
 import { captureMemory, rememberTile, tileAgent, tileHasMoved } from './lib/memory/capture';
@@ -601,6 +602,29 @@ const MainApp: React.FC = () => {
       projectId: useProjectStore.getState().currentProject?.metadata.id ?? null, name: workspace.currentWorkspace?.name || 'SpaleSpace',
       rows: terminals.slice(firstPendingIndex).map((terminal, index) => ({ key: String(index + firstPendingIndex), name: terminal.name || `Terminal ${index + firstPendingIndex + 1}`, cliId: terminal.type === 'agent' ? terminal.cliId : undefined })) });
     const cancelLaunch = () => { if (launchToken !== undefined) dismissSpaceLaunch(launchToken); };
+    const toolWindows = () => {
+      const toolRows = snap.openRows ? parseRows(snap.openRows).entries : useOpenWorkspacesStore.getState().entries;
+      return { keep: toolWindowRestoreFilter(toolRows, !!snap.openRows),
+        remap: (id:string,config:unknown) => remapToolWindowConfig(toolRows,id,config,reviewedSessionIds!==undefined) };
+    };
+    const savedLayout = (ids: Map<string, string>) => {
+      const { keep, remap } = toolWindows();
+      return pruneClosedToolWindows(pruneDeadTerminalTabs(remapDockLayout(snap.dockLayout, ids), new Set(ids.values())), keep, remap);
+    };
+    // Agents wait for an update of their CLI: the Space already shows in its own layout, each of them a tile in it.
+    const waitingIn = new Map<string, number>();
+    const layOutWaiting = (created: readonly (string | null)[], waiting: readonly number[]) => {
+      if (!snap.dockLayout || !snap.terminalSessionIds || launchToken === undefined || !stillCurrent()) return;
+      const ids = new Map<string, string>();
+      snap.terminalSessionIds.forEach((saved, index) => { if (created[index]) ids.set(saved, created[index]!); });
+      for (const index of waiting) {
+        const saved = snap.terminalSessionIds[index];
+        if (!saved) continue;
+        ids.set(saved, waitingTileId(launchToken, String(index)));
+        waitingIn.set(ids.get(saved)!, index);
+      }
+      useDockStore.getState().fromJson(savedLayout(ids));
+    };
     signal?.addEventListener('abort', cancelLaunch, { once: true });
     try {
     if (terminals.length > 0) {
@@ -614,6 +638,7 @@ const MainApp: React.FC = () => {
         snap.terminalSessionIds,
         signal,
         startLaunch,
+        layOutWaiting,
       );
       if (!stillCurrent()) return;
     }
@@ -629,17 +654,18 @@ const MainApp: React.FC = () => {
       }
     }
 
-    const toolRows = snap.openRows ? parseRows(snap.openRows).entries : useOpenWorkspacesStore.getState().entries;
-    const keepToolWindow = toolWindowRestoreFilter(toolRows, !!snap.openRows);
-    const remapToolConfig = (id:string,config:unknown) => remapToolWindowConfig(toolRows,id,config,reviewedSessionIds!==undefined);
+    const { keep: keepToolWindow, remap: remapToolConfig } = toolWindows();
     const idMap = new Map<string, string>();
     for (let i = 0; i < (snap.terminalSessionIds?.length ?? 0); i++) {
       if (createdSessions[i]) idMap.set(snap.terminalSessionIds![i], createdSessions[i]!);
     }
     if (snap.dockLayout && snap.terminalSessionIds) {
-      const remapped = remapDockLayout(snap.dockLayout, idMap);
-      const liveSessionIds = new Set(createdSessions.filter((id): id is string => !!id));
-      useDockStore.getState().fromJson(pruneClosedToolWindows(pruneDeadTerminalTabs(remapped, liveSessionIds), keepToolWindow, remapToolConfig));
+      if (waitingIn.size) {
+        // It is in its layout since the wait began, and may have been rearranged: only the waiting tiles are filled.
+        const taken = new Map([...waitingIn].flatMap(([tile, index]) => createdSessions[index] ? [[tile, createdSessions[index]!] as const] : []));
+        const live = new Set(useTerminalStore.getState().sessions.map(session => session.id));
+        useDockStore.getState().fromJson(pruneDeadTerminalTabs(remapDockLayout(useDockStore.getState().toJson(), taken), live));
+      } else useDockStore.getState().fromJson(savedLayout(idMap));
 
       const dockTabsBySession = new Set<string>();
       useDockStore.getState().getModel().visitNodes((n) => {
@@ -1063,14 +1089,28 @@ const MainApp: React.FC = () => {
 
   const prevSessionIdsRef = useRef<string[]>([]);
   const detachedPanels = useFloatingStore(state => state.floatingPanels);
+  const waitingTiles = useSpaceLaunchStore(state => waitingTilesKey(state.launch));
+  const terminalsViewed = useSpaceLaunchStore(state => !!state.launch?.viewed);
 
   useEffect(() => {
     const detachedIds = new Set(Object.values(detachedPanels)
       .filter(panel => panel.component === 'terminal' || panel.component === 'agent')
       .map(panel => panel.config?.sessionId ?? panel.config?.session?.id).filter(Boolean));
     const visibleSessions = sessions.filter((s) => !s.background && !detachedIds.has(s.id) && s.chatDeck === undefined);
-    const prevVisibleIds = prevSessionIdsRef.current;
-    const currentVisibleIds = visibleSessions.map((s) => s.id);
+    const items = withWaitingTiles(visibleSessions.map((session) => ({
+      sessionId: session.id,
+      name: session.name,
+      isAgent: session.type === 'agent',
+      avatar: session.agentAvatar,
+    })), useSpaceLaunchStore.getState().launch, (row, id) => ({ sessionId: id, name: row.name, isAgent: true, avatar: undefined }));
+    const dock = useDockStore.getState();
+    // A terminal that opened where a waiting tile stood takes its cell, at the size it has by now.
+    const prevVisibleIds = prevSessionIdsRef.current.map((id) => {
+      const taker = items.find((item) => item.sessionId === waitingTileTakenBy(id));
+      if (taker) dock.replaceTerminalCell(id, taker);
+      return taker?.sessionId ?? id;
+    });
+    const currentVisibleIds = items.map((item) => item.sessionId);
     const prevSet = new Set(prevVisibleIds);
     const currSet = new Set(currentVisibleIds);
     const added = currentVisibleIds.filter((id) => !prevSet.has(id));
@@ -1079,40 +1119,31 @@ const MainApp: React.FC = () => {
       prevVisibleIds.length !== currentVisibleIds.length ||
       prevVisibleIds.some((id, index) => id !== currentVisibleIds[index]);
 
-    const toItem = (session: typeof visibleSessions[number]) => ({
-      sessionId: session.id,
-      name: session.name,
-      isAgent: session.type === 'agent',
-      avatar: session.agentAvatar,
-    });
-
-    const dock = useDockStore.getState();
-
     if (currentVisibleIds.length === 0) {
       if (dock.hasTerminalCells()) dock.arrangeTerminalGrid([], null);
     } else if (!dock.hasTerminalCells()) {
-      dock.arrangeTerminalGrid(visibleSessions.map(toItem), activeId);
+      dock.arrangeTerminalGrid(items, activeId);
     } else if (dock.isAutoGrid()) {
-      if (orderOrCountChanged) dock.arrangeTerminalGrid(visibleSessions.map(toItem), activeId);
+      if (orderOrCountChanged) dock.arrangeTerminalGrid(items, activeId);
     } else if (added.length === 0 && removed.length === 0 && orderOrCountChanged) {
-      dock.arrangeTerminalGrid(visibleSessions.map(toItem), activeId);
+      dock.arrangeTerminalGrid(items, activeId);
     } else {
       for (const id of removed) dock.removeTerminalCell(id);
-      for (const id of added) {
-        const s = visibleSessions.find((v) => v.id === id);
-        if (s) dock.addTerminalToGrid(toItem(s), activeId);
+      for (const item of items) {
+        if (added.includes(item.sessionId)) dock.addTerminalToGrid(item, activeId);
       }
     }
 
     prevSessionIdsRef.current = currentVisibleIds;
     syncChatDeckBlock();
-  }, [sessions, activeId, detachedPanels]);
+  }, [sessions, activeId, detachedPanels, waitingTiles]);
 
   const prevFilePathsRef = useRef<string[]>([]);
 
   const [dockSwitching, setDockSwitching] = useState(false);
   const closingSpace = useClosingSpaceInFront();
-  const destinationCovering = useDestinationStore((s) => s.open !== null);
+  const remoteCovering = useRemoteStudio((s) => s.computer !== null);
+  const destinationCovering = useDestinationStore((s) => s.open !== null) || remoteCovering;
   useSuppressNativeOverlay(destinationCovering);
 
   useEffect(() => {
@@ -1514,9 +1545,10 @@ const MainApp: React.FC = () => {
     savedSessionIds?: string[],
     signal?: AbortSignal,
     launch?: number | ((firstPendingIndex: number) => number),
+    onWaiting?: (created: readonly (string | null)[], waiting: readonly number[]) => void,
   ): Promise<(string | null)[]> => {
     let launchToken = typeof launch === 'number' ? launch : undefined;
-    const createdSessions: (string | null)[] = [];
+    const createdSessions: (string | null)[] = terminals.map(() => null);
     await sweepOrphanSessionsAtBoot();
     await awaitPendingTerminalCloses();
     if (signal?.aborted) return createdSessions;
@@ -1534,24 +1566,34 @@ const MainApp: React.FC = () => {
     }
     for (const s of useTerminalStore.getState().sessions) claimed.add(s.id);
 
-    for (let ti = 0; ti < terminals.length; ti++) {
+    // An agent whose CLI is being updated opens last: an update takes minutes, and the other terminals do not need it.
+    const queue = terminals.map((_, index) => index);
+    const waiting = new Set<number>();
+    let waitingShown = false;
+    for (let ti = queue.shift(); ti !== undefined; ti = queue.shift()) {
       if (signal?.aborted) break;
-      const config = terminals[ti];
+      const index = ti;
+      const config = terminals[index];
       const launchRow = (patch: Parameters<typeof updateSpaceLaunchRow>[2]) => {
-        if (launchToken === undefined && typeof launch === 'function') launchToken = launch(ti);
-        if (launchToken !== undefined) updateSpaceLaunchRow(launchToken, String(ti), patch);
+        if (launchToken === undefined && typeof launch === 'function') launchToken = launch(index);
+        if (launchToken !== undefined) updateSpaceLaunchRow(launchToken, String(index), patch);
       };
-      const launchSession = (session: TerminalSession) => { if (launchToken !== undefined) bindSpaceTerminal(launchToken, String(ti), session); };
+      const launchSession = (session: TerminalSession) => { if (launchToken !== undefined) bindSpaceTerminal(launchToken, String(index), session); };
       const preparationProgress = (progress: Parameters<typeof updateSpaceCliPreparation>[1]) => {
-        if (launchToken !== undefined && !signal?.aborted) updateSpaceCliPreparation(launchToken, progress, String(ti));
+        if (launchToken !== undefined && !signal?.aborted) updateSpaceCliPreparation(launchToken, progress, String(index));
       };
+      if (waiting.has(index)) {
+        if (!waitingShown) { waitingShown = true; onWaiting?.(createdSessions, [...waiting]); }
+        await agentUpdateFinished(config.cliId || 'claude', preparationProgress);
+        if (signal?.aborted) break;
+      }
       if (config.name && (config.name.startsWith('▶ Build') || config.name.startsWith('🧹'))) {
         if (launchToken !== undefined) launchRow({ phase: 'closed', detail: 'Temporary terminal' });
-        createdSessions.push(null);
+        createdSessions[index] = null;
         continue;
       }
       try {
-        const retained = ownedSessionToRestore({ config, savedId: savedSessionIds?.[ti],
+        const retained = ownedSessionToRestore({ config, savedId: savedSessionIds?.[index],
           workspaceId: useEnhancedWorkspaceStore.getState().currentWorkspaceId,
           sessions: useTerminalStore.getState().sessions, live: liveById, excluded: ownedExclusions });
         if (retained) {
@@ -1561,12 +1603,12 @@ const MainApp: React.FC = () => {
           if (visible !== retained) useTerminalStore.setState(state => ({ sessions: state.sessions.map(s => s.id === retained.id ? visible : s) }));
           launchSession(visible);
           if (launchToken !== undefined) launchRow({ phase: 'ready' });
-          createdSessions.push(retained.id);
+          createdSessions[index] = retained.id;
           continue;
         }
         launchRow({ phase: 'history', detail: 'Checking saved history...', cliId: config.type === 'agent' ? config.cliId || 'claude' : undefined });
         const adopted = liveById
-          ? sessionToAdopt({ config, savedId: savedSessionIds?.[ti], live: liveById, claimed })
+          ? sessionToAdopt({ config, savedId: savedSessionIds?.[index], live: liveById, claimed })
           : null;
         if (adopted) {
           claimed.add(adopted.id);
@@ -1591,7 +1633,7 @@ const MainApp: React.FC = () => {
           pendingAdoptionRepaint.add(session.id);
           launchSession(session);
           addSession(session);
-          createdSessions.push(session.id);
+          createdSessions[index] = session.id;
           continue;
         }
 
@@ -1610,7 +1652,7 @@ const MainApp: React.FC = () => {
           useTerminalStore.setState(state => ({ sessions: state.sessions.map(s => (s.id === restored.id ? restored : s)) }));
           if (!history?.archiveIds.length && config.scrollback) pendingScrollback.set(restored.id, config.scrollback);
           launchSession(restored);
-          createdSessions.push(restored.id);
+          createdSessions[index] = restored.id;
           continue;
         }
 
@@ -1630,11 +1672,16 @@ const MainApp: React.FC = () => {
             useTerminalStore.setState(state => ({ sessions: state.sessions.map(s => (s.id === restored.id ? restored : s)) }));
             if (!typedHistory?.archiveIds.length && config.scrollback) pendingScrollback.set(restored.id, config.scrollback);
             launchSession(restored);
-            createdSessions.push(restored.id);
+            createdSessions[index] = restored.id;
             continue;
           }
         }
 
+        if (config.type === 'agent' && !waiting.has(index) && await agentUpdateUnderway(config.cliId || 'claude', preparationProgress)) {
+          waiting.add(index); queue.push(index);
+          continue;
+        }
+        if (signal?.aborted) break;
         const history = await resolveSavedTerminal(config);
         if (signal?.aborted) break;
         const identity = (session: TerminalSession) => {
@@ -1651,8 +1698,8 @@ const MainApp: React.FC = () => {
           });
           if (heldElsewhere.length) {
             const facts = { restoreStage: 3, restoreLiveListed: liveById ? 1 : 0,
-              restoreSavedIdSeen: savedSessionIds?.[ti] ? 1 : 0,
-              restoreSavedIdLive: savedSessionIds?.[ti] && liveById?.has(savedSessionIds[ti]) ? 1 : 0,
+              restoreSavedIdSeen: savedSessionIds?.[index] ? 1 : 0,
+              restoreSavedIdLive: savedSessionIds?.[index] && liveById?.has(savedSessionIds[index]) ? 1 : 0,
               restoreHistoryKeySeen: history?.historyKey || config.historyKey ? 1 : 0,
               restoreOwnedCount: Math.min(99, useTerminalStore.getState().sessions
                 .filter(session => session.workspaceId === useEnhancedWorkspaceStore.getState().currentWorkspaceId).length),
@@ -1680,7 +1727,7 @@ const MainApp: React.FC = () => {
                errorCode:'workspace-restore-duplicate',stack:[],facts});
             launchSession(rebound);
             if (launchToken !== undefined) launchRow({ phase: 'ready' });
-            createdSessions.push(owner.id);
+            createdSessions[index] = owner.id;
             continue;
           }
           const session = await resumeAgentHistory(exact, {
@@ -1688,7 +1735,7 @@ const MainApp: React.FC = () => {
             historyKey: history!.historyKey, historyArchiveId: history!.latestArchiveId || undefined,
             autoApprove: config.autoAccept, approvalMode: config.permission, onSessionCreated: identity, onPreparationProgress: preparationProgress,
           });
-          createdSessions.push(session.id);
+          createdSessions[index] = session.id;
           continue;
         }
 
@@ -1730,24 +1777,25 @@ const MainApp: React.FC = () => {
               : 'The agent CLI is unavailable. Opening a shell.', config.historyKey || config.name || cliId, {schema:1,component:'provider',operation:'resume-provider',errorType:'Error',errorCode:hadHistory?'provider-session-missing':'cli-unavailable',stack:[],facts:{archiveCount:history?.archiveIds.length || 0,...(hadHistory?continuationFacts(cliId,history):{})}});
         }
         addSession(session);
-        createdSessions.push(session.id);
+        createdSessions[index] = session.id;
       } catch (error) {
         if (signal?.aborted) break;
         if (error instanceof AmbiguousWorkspaceTerminalError || error instanceof WorkspaceTerminalVerificationError) {
           launchRow({ phase: 'failed', detail: error instanceof AmbiguousWorkspaceTerminalError
             ? 'Multiple matching terminals are already open' : 'Could not verify the existing terminal' });
           useToastStore.getState().addToast('warning', error.message);
-          createdSessions.push(null);
+          createdSessions[index] = null;
           continue;
         }
         launchRow({ phase: 'failed', detail: 'Could not restore terminal' });
         reportDiagnostic('history-restore-failed', `Could not restore ${config.name || 'terminal'}`,
           'The saved terminal could not be reopened. Its saved history has not been deleted.', config.historyKey || config.name || 'terminal', technicalDetails(error, 'terminal', 'restore-terminal'));
-        createdSessions.push(null);
+        createdSessions[index] = null;
       }
     }
 
     if (signal?.aborted) return createdSessions;
+    if (waiting.size) useTerminalStore.setState(state => ({ sessions: inOrderOf(state.sessions, createdSessions, session => session.id) }));
     const validSessions = createdSessions.filter(Boolean) as string[];
 
     if (spvLayout && validSessions.length > 0) {
@@ -2127,7 +2175,7 @@ const MainApp: React.FC = () => {
         />
         <BridgeHealthBanner />
 
-        <div className={`app-content${dockSwitching ? ' is-switching' : ''}${closingSpace !== null ? ' is-closing-space' : ''}`}>
+        <div className={`app-content${dockSwitching && !terminalsViewed ? ' is-switching' : ''}${closingSpace !== null ? ' is-closing-space' : ''}`}>
           <DockLayout
             onRequestNewTerminal={() => { void openTerminal(); }}
             onRequestCreateAgent={() => window.dispatchEvent(new CustomEvent('spalestudio:configure-agents'))}

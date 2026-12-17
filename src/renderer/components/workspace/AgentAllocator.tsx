@@ -185,6 +185,8 @@ export interface AgentAllocatorProps {
   customCommands?: CustomCommand[];
   onCustomCommandsChange?: (next: CustomCommand[]) => void;
   available: Record<string, boolean> | null;
+  /** The shells are all on another computer, by this name: these are its agents, its PowerShell and commands typed there. */
+  there?: string;
 }
 
 export const AgentAllocator: React.FC<AgentAllocatorProps> = ({
@@ -195,6 +197,7 @@ export const AgentAllocator: React.FC<AgentAllocatorProps> = ({
   customCommands,
   onCustomCommandsChange,
   available,
+  there,
 }) => {
   useEffect(() => { ensureStageStyles(); }, []);
 
@@ -298,7 +301,8 @@ export const AgentAllocator: React.FC<AgentAllocatorProps> = ({
 
   // One that is already in the Space keeps its row, also where PowerShell is no longer found.
   const powerShellCount = allocation[POWERSHELL_BUCKET] ?? 0;
-  const hasPowerShell = powerShell || powerShellCount > 0;
+  const canPowerShell = powerShell || !!there;
+  const hasPowerShell = canPowerShell || powerShellCount > 0;
 
   if (safeTerminals <= 0) {
     return (
@@ -326,7 +330,7 @@ export const AgentAllocator: React.FC<AgentAllocatorProps> = ({
                 <span className="stg-row-name"><CliName id={agent.id} className="stg-row-title" inputClassName="stg-row-rename" /></span>
                 {missing ? (
                   <>
-                    <span className="stg-miss">Not on this machine</span>
+                    <span className="stg-miss">{there ? `Not on ${there}` : 'Not on this machine'}</span>
                     <span
                       className={`stg-hint${agent.installCmd && agent.id !== 'antigravity' ? '' : ' is-prose'}`}
                       title={hint}
@@ -338,11 +342,11 @@ export const AgentAllocator: React.FC<AgentAllocatorProps> = ({
                   <span>{agent.blurb ?? agent.tag}</span>
                 )}
               </span>
-              {busy ? (
+              {busy && !there ? (
                 <span className="stg-progress">
                   <CliInstallProgress cliId={agent.id} />
                 </span>
-              ) : missing ? (
+              ) : missing && there ? null : missing ? (
                 <button
                   type="button"
                   className="stg-inst"
@@ -393,7 +397,7 @@ export const AgentAllocator: React.FC<AgentAllocatorProps> = ({
                 <Stepper
                   value={powerShellCount}
                   max={safeTerminals}
-                  canIncrement={canIncrementAny && powerShell}
+                  canIncrement={canIncrementAny && canPowerShell}
                   free={!isFull}
                   label="PowerShell"
                   onDecrement={() => decrement(POWERSHELL_BUCKET)}
@@ -467,7 +471,7 @@ export const AgentAllocator: React.FC<AgentAllocatorProps> = ({
         </div>
       )}
 
-      {customEnabled && (
+      {customEnabled && !there && (
         <SshComputersSection
           rows={customRows}
           onRowsChange={(next) => onCustomCommandsChange?.(next)}

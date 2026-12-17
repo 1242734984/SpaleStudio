@@ -1,6 +1,7 @@
-// The sidebar says which computer each SpaleSpace is on: the ones here under "This computer", the ones open on the
-// person's other computers under that computer's name; Settings turns it off. Which computers are asked, and how, is
-// tested in src-tauri/src/other_spaces.rs.
+// The sidebar says which computer each SpaleSpace and chat is on: the ones here under "This computer", the ones on the
+// person's other computers under that computer's name, which stays in the list with the reason when nothing can be said
+// of it; Settings turns it off. Which computers are asked, and how, is tested in src-tauri/src/other_spaces.rs; the page
+// of another computer in check-remote-page-browser.cjs.
 const { inBrowser } = require('./fixture-browser.cjs');
 
 const module_ = String.raw `
@@ -9,7 +10,7 @@ import '/styles/tokens.css';import '/styles/themes.css';import '/styles/global.c
 const f=window.__fixture={asked:[],remote:[],saved:{},answer:{computers:[]}};
 const base={otherSpaces:async again=>{f.asked.push(again);return structuredClone(f.answer);},getSettings:async()=>null,
  remoteConnect:async(reach,name)=>{f.remote.push(['connect',reach.host,name]);return{};},
- remoteCall:async(name,method,params)=>{f.remote.push([method,name]);return method==='terminal.list'?[{id:'h1',name:'Rey',type:'agent',cliId:'claude',isActive:true},{id:'h2',name:'Pip',type:'agent',cliId:'codex',isActive:true},{id:'h9',name:'Another',type:'shell',isActive:true}]:method==='overview'?{swarms:[],chats:[]}:true;}};
+ remoteCall:async(name,method,params)=>{f.remote.push([method,name]);return method==='terminal.list'?[{id:'h1',name:'Rey',type:'agent',cliId:'claude',isActive:true},{id:'h2',name:'Pip',type:'agent',cliId:'codex',isActive:true},{id:'h9',name:'Another',type:'shell',isActive:true}]:method==='overview'?{swarms:[],chats:[]}:method==='sessions.list'?{sessions:[]}:method==='workspaces.list'?{workspaces:[]}:method==='chat.read'?{id:params.id,title:'Plan the week',items:[]}:true;}};
 window.spalestudio=new Proxy(base,{get(t,k){if(k in t)return t[k];if(typeof k!=='string'||k==='then'||k==='toJSON')return undefined;return()=>k.startsWith('on')?()=>{}:Promise.resolve(null);}});
 const {useSettingsStore}=await import('/stores/settings-store.ts');
 useSettingsStore.setState(s=>({settings:{...s.settings,sshComputers:[{id:'harbour',name:'Harbour',host:'192.168.50.9',user:'me'},{id:'lab',name:'LAB-PC',host:'lab-pc',user:'me'}]},updateSettings:async over=>{Object.assign(f.saved,over);useSettingsStore.setState(n=>({settings:{...n.settings,...over}}));}}));
@@ -28,7 +29,11 @@ const {RemoteStudio,useRemoteStudio}=await import('/components/workspace/RemoteS
 const {OtherSpacesSection}=await import('/components/workspace/OtherSpacesSection.tsx');
 await import('/components/workspace/ssh-settings.css');
 f.studio=useRemoteStudio;f.look=lookForOtherSpaces;f.store=useOtherSpaces;f.settings=useSettingsStore;f.joined=joined;f.runsOn=runsOn;f.ssh=ssh;
-f.on={computers:[{id:'harbour',name:'Harbour',state:'on',spaces:[{id:'s1',name:'Harbour notes',terminals:['h1','h2']},{id:'s2',name:'A much longer name than the sidebar has room for',terminals:['h9']}]},{id:'lab',name:'LAB-PC',state:'off',spaces:[]}]};
+f.on={computers:[{id:'harbour',name:'Harbour',state:'on',version:'1.8.96',spaces:[{id:'s1',name:'Harbour notes',terminals:['h1','h2'],shells:[{id:'h1',name:'Rey',cli:'claude',state:'working'},{id:'h2',name:'Pip',cli:'codex',state:'asking'}],swarm:null},{id:'s2',name:'A much longer name than the sidebar has room for',terminals:['h9'],shells:[{id:'h9',name:'Sol',cli:'gemini',state:'idle'}],swarm:null}],chats:[{id:'c1',title:'Plan the week',provider:'claude',status:'idle',updatedAt:1}]},
+ {id:'lab',name:'LAB-PC',state:'off',spaces:[],chats:[]},{id:'known:192.168.50.77',name:'Quay',state:'on',spaces:[],chats:[],known:{host:'192.168.50.77',port:22,user:'me'}}]};
+const {useChatStore}=await import('/stores/chat-store.ts');
+useChatStore.setState({listLoaded:true,threads:{a:{id:'a',title:'Why the build is slow',provider:'claude',status:'idle',updatedAt:2,hasContent:true}}});
+f.newOn=[];window.addEventListener('spalestudio:new-space-on',e=>f.newOn.push(e.detail.computerId));
 const root=createRoot(document.getElementById('root'));
 f.draw=({collapsed=false,settings=false}={})=>{root.render(React.createElement('div',{style:{display:'flex',height:640}},
  React.createElement('div',{id:'side',style:{display:'flex',height:640,width:collapsed?56:260}},React.createElement(Sidebar,{collapsed,width:260,onCollapsedChange(){},onWidthChange(){}})),
@@ -38,34 +43,49 @@ f.draw();
 f.ready=true;`;
 
 void inBrowser({ name: 'other-spaces', port: 5244, module: module_, viewport: [1100, 760], packages: ['@xterm/xterm', '@xterm/addon-webgl'], run: async ({ check, click, evaluate, settle, shot, theme }) => {
-  const heads = `[...document.querySelectorAll('.sb-computer-name')].map(n=>n.textContent).join('|')`;
+  const heads = `[...document.querySelectorAll('.sb-entries .sb-computer-name, .sb-list .sb-computer-name')].filter((n,i,all)=>all.indexOf(n)===i).map(n=>n.textContent).join('|')`;
+  const group = name => `document.querySelector('[role=group][aria-label="SpaleSpaces on ${name}"]')`;
+  const says = name => `${group(name)}.querySelector('.sb-computer-state').textContent`;
   await settle(`__fixture.asked.length>0&&document.querySelectorAll('.sb-row').length===2`);
-  await check('While no other computer answers, nothing is added over the SpaleSpaces here', `${heads}===''&&!document.querySelector('.sb-elsewhere')`);
-  await check('A SpaleSpace whose terminals are all on one other computer says so, the others do not', `(()=>{const on=[...document.querySelectorAll('.sb-runs-on')];return on.length===1&&on[0].textContent==='LAB-PC'&&on[0].closest('.sb-row').textContent.includes('Website')})()`);
+  await check('Once asked, a saved computer that said nothing is not made up', `!document.querySelector('.sb-elsewhere')`);
   await evaluate(`__fixture.answer=__fixture.on;__fixture.look().then(()=>true)`);
   await settle(`document.querySelectorAll('.sb-elsewhere').length===2`);
-  await check('This computer stands over the ones here, the other computer over its own, and one that is off is not there', `${heads}==='This computer|Harbour'||${heads}`);
-  await check('Each of its SpaleSpaces has its name, and its terminals are counted', `[...document.querySelectorAll('.sb-elsewhere')].map(n=>n.textContent).join('|')==='Harbour notes2|A much longer name than the sidebar has room for'`);
-  await check('Nothing is wider than the sidebar', `(()=>{const side=document.querySelector('#side .sidebar').getBoundingClientRect();return [...document.querySelectorAll('.sb-computer,.sb-elsewhere,.sb-runs-on,.sb-row')].every(n=>n.getBoundingClientRect().right<=side.right+.5)})()`);
+  await check('This computer stands over the ones here, then every other computer, also one that is off and one only an ssh from here knows', `${heads}==='This computer|Harbour|LAB-PC|Quay'||${heads}`);
+  await check('One that is off says so, one with nothing open says that', `(${says('LAB-PC')}==='Off or out of reach'&&${says('Quay')}==='Connected · nothing open'&&${says('Harbour')}==='Connected')||[${says('LAB-PC')},${says('Quay')},${says('Harbour')}].join()`);
+  await check('A SpaleSpace made here whose terminals are all on one other computer stands under it', `(()=>{const g=${group('LAB-PC')};return g.textContent.includes('Website on the lab computer')&&[...document.querySelectorAll('.sb-row')].filter(n=>n.textContent.includes('Website')).length===1})()`);
+  await check('Each of its SpaleSpaces has its name and its terminals, with the agent and what it is doing', `(()=>{const g=${group('Harbour')};return ([...g.querySelectorAll('.sb-row-label')].map(n=>n.textContent).join('|')==='Harbour notes|A much longer name than the sidebar has room for'&&[...g.querySelectorAll('.sb-sub-label')].map(n=>n.textContent).join()==='Rey,Pip,Sol'&&[...g.querySelectorAll('.sb-sub-state')].map(n=>n.dataset.state).join()==='running,asking')||g.textContent})()`);
+  await check('Nothing is wider than the sidebar', `(()=>{const side=document.querySelector('#side .sidebar').getBoundingClientRect();return [...document.querySelectorAll('.sb-computer,.sb-elsewhere,.sb-runs-on,.sb-row,.sb-sub-item')].every(n=>n.getBoundingClientRect().right<=side.right+.5)})()`);
+  await check('The chats are divided the same way', `(()=>{const t=document.querySelector('.sb-chats').textContent;return (t.indexOf('This computer')<t.indexOf('Why the build is slow')&&t.indexOf('Why the build is slow')<t.indexOf('Harbour')&&t.indexOf('Harbour')<t.indexOf('Plan the week'))||t})()`);
   await shot('side-dark', '#side');
   await theme('light');
   await shot('side-light', '#side');
   await theme('graphite');
-  await click('.sb-computer.is-other');
-  await check('A press on the computer folds its list and says how many', `!document.querySelector('.sb-elsewhere')&&document.querySelector('.sb-computer-said').textContent==='2'`);
-  await click('.sb-computer.is-other');
-  await click('.sb-elsewhere');
-  await settle(`!!document.querySelector('.rst-space')&&document.querySelectorAll('.rst-list li').length===2`);
-  await check('A press on one opens it here, with its own terminals alone and the first one on', `document.querySelector('.rst-hd b').textContent==='SpaleStudio on Harbour'&&document.querySelector('.rst-space b').textContent==='Harbour notes'&&[...document.querySelectorAll('.rst-list li b')].map(n=>n.textContent).join()==='Rey,Pip'&&document.querySelector('.rst-list button.is-on b')?.textContent==='Rey'`);
-  await shot('opened-dark', '.rst');
-  await click('.rst-space button');
-  await check('All terminals shows the others there too', `document.querySelectorAll('.rst-list li').length===3`);
-  await evaluate(`__fixture.studio.getState().close();__fixture.draw({collapsed:true})`);
+  await evaluate(`${group('Harbour')}.querySelector('.sb-computer-fold').click();true`);
+  await settle(`!document.querySelector('.sb-elsewhere')`);
+  await check('A press on the computer folds its list and says how many', `${group('Harbour')}.querySelector('.sb-computer-said').textContent==='2'`);
+  await evaluate(`${group('Harbour')}.querySelector('.sb-computer-fold').click();true`);
+  await settle(`document.querySelectorAll('.sb-elsewhere').length===2`);
+  await check('One that is off has no "+", only a way to ask it again', `!${group('LAB-PC')}.querySelector('.is-add')&&!!${group('LAB-PC')}.querySelector('[aria-label="Ask LAB-PC again"]')`);
+  await evaluate(`${group('Harbour')}.querySelector('.is-add').click();true`);
+  await settle(`__fixture.newOn.length===1`);
+  await check('"+" on a computer opens the menu for a SpaleSpace there', `__fixture.newOn.join()==='harbour'`);
+  await evaluate(`${group('Quay')}.querySelector('.is-add').click();true`);
+  await settle(`__fixture.newOn.length===2`);
+  await check('One only an ssh knew is saved the first time it is used, and then has its own place', `(()=>{const saved=__fixture.settings.getState().settings.sshComputers.find(c=>c.name==='Quay');return (saved?.host==='192.168.50.77'&&saved.user==='me'&&__fixture.newOn[1]===saved.id&&__fixture.store.getState().computers.some(c=>c.id===saved.id&&!c.known))||JSON.stringify(saved??null)})()`);
+  await evaluate(`__fixture.answer={computers:__fixture.on.computers.map(c=>c.known?{id:__fixture.newOn[1],name:'Quay',state:'on',spaces:[],chats:[]}:c)};__fixture.look(true).then(()=>true)`);
+  await check('It is in the list once', `${heads}==='This computer|Harbour|LAB-PC|Quay'||${heads}`);
+  await evaluate(`[...${group('Harbour')}.querySelectorAll('.sb-sub-item')].find(n=>n.textContent.includes('Pip')).click();true`);
+  await check('A press on a terminal there opens its SpaleSpace with that terminal on', `(()=>{const s=__fixture.studio.getState();return s.computer.id==='harbour'&&s.space.id==='s1'&&s.pick.kind==='terminals'&&s.pick.id==='h2'&&!!document.querySelector('.sb-elsewhere.is-active')})()`);
+  await evaluate(`[...document.querySelectorAll('.sb-chats button')].find(n=>n.textContent.includes('Plan the week')).click();true`);
+  await check('A press on a chat there opens that chat', `(()=>{const s=__fixture.studio.getState();return s.computer.id==='harbour'&&s.pick.kind==='chat'&&s.pick.id==='c1'})()`);
+  await evaluate(`[...document.querySelectorAll('.sb-row')].find(n=>n.textContent.includes('SpaleStudio')).click();true`);
+  await check('A press on a SpaleSpace here leaves that page', `__fixture.studio.getState().computer===null`);
+  await evaluate(`__fixture.draw({collapsed:true})`);
   await settle(`!!document.querySelector('.sb-computer-tile')`);
-  await check('Folded to the narrow bar, one mark stands for that computer', `document.querySelectorAll('.sb-computer-tile').length===1&&document.querySelector('.sb-computer-tile').getAttribute('aria-label').includes('Harbour notes')`);
+  await check('Folded to the narrow bar, one mark stands for each computer', `(()=>{const t=[...document.querySelectorAll('.sb-computer-tile')].map(n=>n.getAttribute('aria-label'));return (t.length===3&&t[0].includes('Harbour notes')&&t[1].includes('Off'))||t.join('|')})()`);
   await shot('rail-dark', '#side');
   await evaluate(`__fixture.draw({settings:true})`);
-  await settle(`document.querySelectorAll('#set .sss-line').length===4`);
+  await settle(`document.querySelectorAll('#set .sss-line').length>=4`);
   await check('Settings says what each saved computer answered, and who may ask', `(()=>{const t=document.querySelector('#set').textContent;return t.includes('2 SpaleSpaces open: Harbour notes')&&t.includes('Off, or out of reach now.')&&t.includes('secret token')&&document.querySelector('#set .sss-switch').checked})()`);
   await shot('settings-dark', '#set');
   await evaluate(`__fixture.asked.length=0;document.querySelector('#set .sss-btn').click();true`);

@@ -1,6 +1,6 @@
 import { confirmChatDeletion } from '../../stores/chat-delete-confirmation-store';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { Check, ChevronRight, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { chatThreadStatusText, type ChatThreadSummary } from '../../../shared/chat-types';
 import { ContextMenu } from '../common/ContextMenu';
 import { KindMark } from '../layout/home-marks';
@@ -15,6 +15,10 @@ import { captureChatDeletionTargets, deleteCapturedChats } from '../../lib/bulk-
 import { useProjectStore } from '../../stores/project-store';
 import { useDestinationStore } from '../../stores/destination-store';
 import { useThreadMarks, watchChatThreadMarks } from '../../lib/chat-thread-marks';
+import { openThere, type ShownComputer } from '../../lib/other-spaces';
+import { useRemoteStudio } from '../../stores/remote-studio-store';
+import { ComputerMark, useFolded } from '../layout/SidebarComputers';
+import type { OtherChat } from '../../../shared/types';
 import './SidebarChats.css';
 
 
@@ -26,9 +30,46 @@ const deletionScope = () => JSON.stringify([
   useProjectStore.getState().currentFilePath,
   useProjectStore.getState().isSwitchingProject,
 ]);
-const isActive = (t: ChatThreadSummary) => t.status === 'running' || t.status === 'waiting';
+const isActive = (t: Pick<ChatThreadSummary, 'status'>) => t.status === 'running' || t.status === 'waiting';
+const NO_COMPUTERS: readonly ShownComputer[] = [];
 
-export const SidebarChats: React.FC<{ collapsed: boolean }> = ({ collapsed }) => {
+/** Whose chats the rows under it are: this computer's, or another one's. A press folds them away. */
+const ChatsOf: React.FC<{ name: string; count: number; state?: ShownComputer['state']; open: boolean; onFold: () => void; children?: React.ReactNode }> = ({ name, count, state, open, onFold, children }) => (
+  <div className={`sb-chats-of${open && count > 0 ? ' is-open' : ''}`}>
+    <button type="button" className="sb-chats-of-name" aria-expanded={count > 0 ? open : undefined} disabled={count === 0} onClick={onFold}
+      title={count === 0 ? undefined : open ? `Hide the chats on ${name}` : `Show the chats on ${name}`}>
+      <ComputerMark state={state} size={13} />
+      <span>{name}</span>
+      <i>{count === 0 ? 'no chats' : count}</i>
+      {count > 0 && <ChevronRight size={12} strokeWidth={1.9} aria-hidden="true" />}
+    </button>
+    {children}
+  </div>
+);
+
+const ChatThere: React.FC<{ computer: ShownComputer; chat: OtherChat; label: string; now: number; selected: boolean }> = ({ computer, chat, label, now, selected }) => {
+  const thread = { status: chat.status ?? 'idle', hasContent: true, updatedAt: chat.updatedAt ?? now } as ChatThreadSummary;
+  const working = isActive(thread);
+  const status = chat.updatedAt === null && !working ? '' : chatThreadStatusText(thread, now);
+  return (
+    <div className="sb-chat-entry">
+      <button type="button" className={`sb-chat-row${selected ? ' is-selected' : ''}`} aria-current={selected ? 'true' : undefined}
+        aria-label={`${chat.title}, ${label}, on ${computer.name}${status ? `, ${status}` : ''}`} title={`${chat.title}\nOn ${computer.name}`}
+        onClick={() => void openThere(computer, null, { kind: 'chat', id: chat.id })}>
+        <span className="sb-chat-mark" aria-hidden="true"><OpenMark kind={openMarkKind(chat.provider)} size={15} /></span>
+        <span className="sb-chat-body">
+          <span className="sb-chat-line">
+            <strong>{chat.title}</strong>
+            {status && <span className={`sb-chat-status${working ? ' is-active' : ''}${chat.status === 'error' ? ' is-failed' : ''}`}>{working && <i aria-hidden="true" />}{status}</span>}
+          </span>
+          <span className="sb-chat-meta">{label}</span>
+        </span>
+      </button>
+    </div>
+  );
+};
+
+export const SidebarChats: React.FC<{ collapsed: boolean; computers?: readonly ShownComputer[] }> = ({ collapsed, computers = NO_COMPUTERS }) => {
   const threads = useChatStore(s => s.threads);
   const selectedId = useChatStore(s => s.selectedId);
   const chatVisible = useDestinationStore(s => s.open === 'chat');
@@ -41,6 +82,14 @@ export const SidebarChats: React.FC<{ collapsed: boolean }> = ({ collapsed }) =>
   const [query, setQuery] = useState('');
   const wanted = query.trim().toLowerCase();
   const shownRows = useMemo(() => (wanted ? rows.filter(thread => thread.title.toLowerCase().includes(wanted)) : rows), [rows, wanted]);
+  const others = useMemo(() => computers.filter((one) => one.state === 'on').map((computer) => ({
+    computer, chats: (computer.chats ?? []).filter((chat) => !wanted || chat.title.toLowerCase().includes(wanted)),
+  })), [computers, wanted]);
+  const chatsThere = useMemo(() => computers.reduce((sum, one) => sum + (one.chats?.length ?? 0), 0), [computers]);
+  const onPage = useRemoteStudio((s) => (s.computer && s.pick.kind === 'chat' ? `${s.computer.id} ${s.pick.id ?? ''}` : ''));
+  const remotePage = useRemoteStudio((s) => s.computer !== null);
+  const [isFolded, fold] = useFolded();
+  const total = rows.length + chatsThere;
   const closeSearch = useCallback(() => { setSearching(false); setQuery(''); }, []);
   const [now, setNow] = useState(() => Date.now());
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
@@ -149,8 +198,9 @@ export const SidebarChats: React.FC<{ collapsed: boolean }> = ({ collapsed }) =>
     <div className="sb-chats">
       <div className="sb-head">
         <div className="sb-head-title">
+          <span className="sb-head-mark" aria-hidden="true"><KindMark kind="chat" size={15} /></span>
           <span className="sb-head-label">Chats</span>
-          <span className="sb-head-count" aria-label={`${rows.length} chats`}>{rows.length}</span>
+          <span className="sb-head-count" aria-label={`${total} chats`}>{total}</span>
         </div>
         <div className="sb-head-actions">
           <button type="button" className="sb-head-btn" title="Find a chat" aria-label="Find a chat" aria-expanded={searching} onClick={() => { if (searching) closeSearch(); else setSearching(true); }}>
@@ -169,9 +219,21 @@ export const SidebarChats: React.FC<{ collapsed: boolean }> = ({ collapsed }) =>
           onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); closeSearch(); } }} />
       </label>}
       <nav className="sb-chat-list" aria-label="Chats">
-        {rows.length === 0 && <p className="sb-chat-empty">No chats yet. Start one and it lands here.</p>}
-        {rows.length > 0 && shownRows.length === 0 && <p className="sb-chat-empty">No chat matches that.</p>}
-        {shownRows.map(thread => {
+        {others.length > 0
+          ? (
+            <ChatsOf name="This computer" count={shownRows.length} open={!isFolded('chats here')} onFold={() => fold('chats here')}>
+              <button type="button" className="sb-head-btn sb-computer-act is-add" title="New chat on this computer" aria-label="New chat on this computer" disabled={creating || deleting}
+                onClick={() => { void newChat(); }}><Plus size={13} /></button>
+            </ChatsOf>
+          )
+          : rows.length === 0 && (
+            <button type="button" className="sb-chat-first" disabled={creating || deleting} onClick={() => { void newChat(); }}>
+              <span className="sb-chat-first-mark" aria-hidden="true"><KindMark kind="chat" size={15} /></span>
+              <span><b>Start a chat</b><span>It stays here, with everything in it.</span></span>
+            </button>
+          )}
+        {total > 0 && wanted && shownRows.length === 0 && others.every((one) => one.chats.length === 0) && <p className="sb-chat-empty">No chat matches that.</p>}
+        {(others.length === 0 || !isFolded('chats here')) && shownRows.map(thread => {
           if (renaming?.id === thread.id) {
             return (
               <form key={thread.id} className="sb-chat-rename" aria-label={`Rename ${thread.title}`} onSubmit={event => { event.preventDefault(); commitRename(); }}>
@@ -185,7 +247,7 @@ export const SidebarChats: React.FC<{ collapsed: boolean }> = ({ collapsed }) =>
               </form>
             );
           }
-          const selected = chatVisible && thread.id === selectedId;
+          const selected = chatVisible && !remotePage && thread.id === selectedId;
           const label = chatProviderLabel(providers, thread.provider);
           const working = isActive(thread);
           const failed = thread.status === 'error' && thread.hasContent;
@@ -197,7 +259,7 @@ export const SidebarChats: React.FC<{ collapsed: boolean }> = ({ collapsed }) =>
               className={`sb-chat-row${selected ? ' is-selected' : ''}${menu?.id === thread.id ? ' has-menu' : ''}`}
               aria-current={selected ? 'true' : undefined} aria-haspopup="menu" aria-expanded={menu?.id === thread.id}
               aria-label={`${thread.title}, ${label}, ${status}`} title={`${thread.title} — right-click for actions`}
-              onClick={() => openSpaleChat(thread.id)}
+              onClick={() => { useRemoteStudio.getState().close(); openSpaleChat(thread.id); }}
               onDoubleClick={event => { event.preventDefault(); beginRename(thread); }}
               onContextMenu={event => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY, id: thread.id }); }}
               onKeyDown={event => {
@@ -209,7 +271,7 @@ export const SidebarChats: React.FC<{ collapsed: boolean }> = ({ collapsed }) =>
                   setMenu({ x: rect.left + 24, y: rect.top + rect.height - 4, id: thread.id });
                 }
               }}>
-              <span className="sb-chat-mark" aria-hidden="true"><OpenMark kind={openMarkKind(thread.provider)} size={14} /></span>
+              <span className="sb-chat-mark" aria-hidden="true"><OpenMark kind={openMarkKind(thread.provider)} size={15} /></span>
               <span className="sb-chat-body">
                 <span className="sb-chat-line">
                   <strong key={thread.title}>{thread.title}</strong>
@@ -221,6 +283,21 @@ export const SidebarChats: React.FC<{ collapsed: boolean }> = ({ collapsed }) =>
             <button type="button" className="sb-chat-delete" aria-label={'Delete ' + thread.title} title="Delete chat"
               disabled={deleting} onClick={() => { void remove(thread); }}><Trash2 size={11} aria-hidden="true" /></button>
             </div>
+          );
+        })}
+        {others.map(({ computer, chats }) => {
+          const key = `chats ${computer.id}`;
+          const open = !isFolded(key);
+          return (
+            <React.Fragment key={computer.id}>
+              <ChatsOf name={computer.name} count={chats.length} state={computer.state} open={open} onFold={() => fold(key)}>
+                <button type="button" className="sb-head-btn sb-computer-act is-add" title={`New chat on ${computer.name}`} aria-label={`New chat on ${computer.name}`}
+                  onClick={() => void openThere(computer, null, { kind: 'new', what: 'chat' })}><Plus size={13} /></button>
+              </ChatsOf>
+              {open && chats.map((chat) => (
+                <ChatThere key={chat.id} computer={computer} chat={chat} label={chatProviderLabel(providers, chat.provider ?? '')} now={now} selected={onPage === `${computer.id} ${chat.id}`} />
+              ))}
+            </React.Fragment>
           );
         })}
       </nav>

@@ -293,12 +293,14 @@ Types are in `src/renderer/lib/remote-sessions-model.ts`.
 | --- | --- | --- |
 | `app.info` | — | see "Versions and features" |
 | `workspaces.list` | — | `{ workspaces: RemoteWorkspace[] }`: `{ id, name, path, sessionIds }`; `path` is the folder all of a workspace's terminals stand in, else a Swarm's folder, else `null` |
+| `workspaces.rename` | `{ workspaceId, name }`: the `id` of `workspaces.list`, a name of at most 60 characters that no other one has (since 1.8.96) | `{ ok: true }` |
+| `workspaces.show` | `{ workspaceId }`: brings a workspace with terminals to the screen there, as a press on it in the sidebar does, so that `session.create` can open a tab in it (since 1.8.96) | `{ ok: true }` |
 | `sessions.list` | — | `{ sessions: RemoteSession[] }` |
 | `session.transcript` | `{ sessionId, after?, limit? }`: `limit` 1 to 200, 60 when left out; `after` is a `cursor` from an earlier page | `RemoteTranscriptPage`: `{ items: RemoteItem[], cursor, more, reset, truncated }` |
 | `session.send` | `{ sessionId, text }` | `{ ok: true }`; refused while the agent is asking something |
 | `session.answer` | `{ sessionId, answer }`: `yes`, `no`, `always`, or one of the session's `choices` | `{ ok: true }` |
 | `session.interrupt` | `{ sessionId }` | `{ ok: true }`: Escape to an agent, Ctrl+C to a shell |
-| `session.create` | `{ kind?: "agent" \| "terminal", cli?, shell?, workspaceId?, cwd?, name?, model?, effort?, prompt? }` | `{ sessionId }` |
+| `session.create` | `{ kind?: "agent" \| "terminal", cli?, shell?, workspaceId?, cwd?, name?, model?, effort?, prompt?, permission? }`: `permission` (since 1.8.96) is `ask`, `edits`, `auto` or `skip`, the choices of a new SpaleSpace; one the agent's CLI does not have becomes the nearest more careful one it has, and an older SpaleStudio ignores it | `{ sessionId }` |
 | `session.close` | `{ sessionId }` | `{ ok: true }` |
 | `sessions.watch` | — | `{ ok: true }`, then pushes (below) |
 | `sessions.unwatch` | — | `{ ok: true }` |

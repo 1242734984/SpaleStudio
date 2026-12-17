@@ -211,9 +211,9 @@ async function main() {
       /\.topbar\s*\{[^}]*position:\s*relative/.test(css) && /\.topbar-switch\s*\{[^}]*position:\s*absolute[^}]*left:\s*50%/.test(css));
     const chatSidebar = file('components', 'chat', 'SidebarChats.tsx');
     check('the sidebar lights only the selected conversation while Chat is visible',
-      sidebar.includes('<SidebarChats collapsed={collapsed} />')
+      sidebar.includes('<SidebarChats collapsed={collapsed} computers={computers} />')
       && chatSidebar.includes("const chatVisible = useDestinationStore(s => s.open === 'chat');")
-      && chatSidebar.includes('const selected = chatVisible && thread.id === selectedId;'));
+      && chatSidebar.includes('const selected = chatVisible && !remotePage && thread.id === selectedId;'));
     check('every surface mark exists in home-marks', SURFACES.every((s) => new RegExp(`^  ${s.mark}: \\(`, 'm').test(marks)), SURFACES.map((s) => s.mark));
     check('no Home machinery is reachable from the surface table',
       !/openHome|dismissHome|homeOpen|setHomeOpen|'home'|dock_welcome/.test(readFileSync(join(__dirname, '..', 'src', 'renderer', 'lib', 'surfaces.ts'), 'utf8')));

@@ -30,13 +30,13 @@ const f=window.__fixture={unexpected:[]};
 window.spalestudio=new Proxy({},{get(_,key){if(typeof key!=='string'||key==='then'||key==='toJSON')return undefined;return(...args)=>{f.unexpected.push(key);return key.startsWith('on')?()=>{}:Promise.resolve(null);};}});
 const {useTerminalStore}=await import('/stores/terminal-store.ts');
 const {useDockStore}=await import('/stores/dock-store.ts');
-f.store=useTerminalStore;f.dock=useDockStore;f.lib=await import('/lib/chat-deck.ts');
+f.store=useTerminalStore;f.dock=useDockStore;f.lib=await import('/lib/chat-deck.ts');const space=await import('/stores/space-launch-store.ts');
 f.mod=await import('/stores/dock-store.ts');f.flex=await import('flexlayout-react');
-const sync=new Function('sessions','activeId','detachedPanels','prevSessionIdsRef','useDockStore','syncChatDeckBlock','return '+${JSON.stringify(effectCode)});
+const sync=new Function('sessions','activeId','detachedPanels','prevSessionIdsRef','useDockStore','syncChatDeckBlock','useSpaceLaunchStore','withWaitingTiles','waitingTileTakenBy','return '+${JSON.stringify(effectCode)});
 const previous={current:[]};
 // As React runs the effect: after every change of the sessions or the active terminal.
 let last=null;
-f.sync=()=>{const s=useTerminalStore.getState();if(last&&last.sessions===s.sessions&&last.activeId===s.activeId)return;last={sessions:s.sessions,activeId:s.activeId};sync(s.sessions,s.activeId,{},previous,useDockStore,f.lib.syncChatDeckBlock);};
+f.sync=()=>{const s=useTerminalStore.getState();if(last&&last.sessions===s.sessions&&last.activeId===s.activeId)return;last={sessions:s.sessions,activeId:s.activeId};sync(s.sessions,s.activeId,{},previous,useDockStore,f.lib.syncChatDeckBlock,space.useSpaceLaunchStore,space.withWaitingTiles,space.waitingTileTakenBy);};
 useTerminalStore.subscribe(()=>f.sync());
 const agent=(id,name)=>({id,type:'agent',name,cliId:'claude',cwd:'D:/fixture',shell:'pwsh.exe',createdAt:1,isActive:true});
 f.agent=agent;

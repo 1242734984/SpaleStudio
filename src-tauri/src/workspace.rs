@@ -276,6 +276,50 @@ pub fn rename(id: &str, name: &str) -> Value {
     json!(ok)
 }
 
+/// The saved Space with the permission mode of one of its terminals changed, or None when it already says that or
+/// holds no such terminal. The terminal is found by its history key, the one name it keeps for good.
+fn with_terminal_mode(mut state: Value, history_key: &str, auto_accept: bool, permission: Option<&str>) -> Option<Value> {
+    let permission = permission.filter(|mode| !auto_accept && matches!(*mode, "auto" | "edits"));
+    let mut changed = false;
+    for terminal in state.get_mut("terminalConfigs")?.as_array_mut()? {
+        if history_key.is_empty() || terminal.get("historyKey").and_then(Value::as_str) != Some(history_key) {
+            continue;
+        }
+        let Some(fields) = terminal.as_object_mut() else { continue };
+        if fields.get("autoAccept").and_then(Value::as_bool).unwrap_or(false) == auto_accept
+            && fields.get("permission").and_then(Value::as_str) == permission {
+            continue;
+        }
+        fields.remove("autoAccept");
+        fields.remove("permission");
+        if auto_accept { fields.insert("autoAccept".into(), json!(true)); }
+        if let Some(mode) = permission { fields.insert("permission".into(), json!(mode)); }
+        changed = true;
+    }
+    changed.then_some(state)
+}
+
+/// Keeps the mode a terminal was changed to in its saved Space, so a Space closed and opened again starts its agents
+/// the way they were left. Nothing else of the Space is written, nor when it was last opened.
+pub fn terminal_mode(id: &str, history_key: &str, mode: &Value) -> Value {
+    let Some(row) = one(
+        &format!("SELECT state_json FROM workspaces WHERE {UID_SCOPE} AND id = ?2"),
+        vec![Sql::Integer(read_uid()), Sql::Text(id.to_string())],
+    ) else {
+        return json!(false);
+    };
+    let raw = row.get("state_json").and_then(Value::as_str).unwrap_or("");
+    let Ok(state) = serde_json::from_str::<Value>(raw) else { return json!(false) };
+    let auto_accept = mode.get("autoAccept").and_then(Value::as_bool).unwrap_or(false);
+    let Some(next) = with_terminal_mode(state, history_key, auto_accept, mode.get("permission").and_then(Value::as_str)) else {
+        return json!(false);
+    };
+    json!(exec(
+        &format!("UPDATE workspaces SET state_json = ?2 WHERE {UID_SCOPE} AND id = ?3"),
+        vec![Sql::Integer(read_uid()), Sql::Text(next.to_string()), Sql::Text(id.to_string())],
+    ))
+}
+
 pub fn load(id: &str) -> Value {
     let out = read(id);
     if !out.is_null() {
@@ -583,6 +627,27 @@ mod tests {
         put("corrupt", "{not json at all");
         put("null-blob", "");
         conn
+    }
+
+    #[test]
+    fn a_saved_space_keeps_the_mode_its_terminal_was_changed_to() {
+        let space = json!({"name":"One","terminalConfigs":[
+            {"type":"agent","cliId":"claude","historyKey":"a","autoAccept":true},
+            {"type":"agent","cliId":"claude","historyKey":"b","autoAccept":true},
+            {"type":"terminal"}]});
+        let auto = with_terminal_mode(space.clone(), "a", false, Some("auto")).unwrap();
+        assert_eq!(auto["terminalConfigs"][0], json!({"type":"agent","cliId":"claude","historyKey":"a","permission":"auto"}));
+        assert_eq!(auto["terminalConfigs"][1], space["terminalConfigs"][1], "the other tile is left alone");
+        assert_eq!(auto["name"], "One");
+        assert!(with_terminal_mode(auto.clone(), "a", false, Some("auto")).is_none(), "nothing is written twice");
+        let manual = with_terminal_mode(auto.clone(), "a", false, None).unwrap();
+        assert_eq!(manual["terminalConfigs"][0], json!({"type":"agent","cliId":"claude","historyKey":"a"}));
+        let bypass = with_terminal_mode(auto, "a", true, Some("auto")).unwrap();
+        assert_eq!(bypass["terminalConfigs"][0], json!({"type":"agent","cliId":"claude","historyKey":"a","autoAccept":true}));
+        assert!(with_terminal_mode(space.clone(), "gone", false, None).is_none());
+        assert!(with_terminal_mode(space.clone(), "", false, None).is_none(), "a tile without a key is never guessed");
+        assert!(with_terminal_mode(space, "a", false, Some("root")).unwrap()["terminalConfigs"][0]["permission"].is_null(), "an unknown mode is not kept");
+        assert!(with_terminal_mode(json!({"terminals":[]}), "a", true, None).is_none());
     }
 
     fn counts(conn: &rusqlite::Connection) -> Vec<(String, i64)> {

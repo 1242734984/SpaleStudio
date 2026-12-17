@@ -1,4 +1,4 @@
-import { beginSpaceLaunch, bindSpaceTerminal, finishSpaceLaunch, dismissSpaceLaunch, updateSpaceCliPreparation, useSpaceLaunchStore } from '../../stores/space-launch-store';
+import { beginSpaceLaunch, bindSpaceTerminal, finishSpaceLaunch, dismissSpaceLaunch, inOrderOf, updateSpaceCliPreparation, useSpaceLaunchStore } from '../../stores/space-launch-store';
 import { loadSpaceSetupCatalog, saveSpaceSetupCatalog, spaceSetupStage, type SpaceSetupCatalog, type SpaceSetupDraft, type SpaceWizardDraft } from '../../lib/space-setup-drafts';
 import React, { useRef, useCallback, useEffect, useMemo, useState } from 'react';
 import { useDestinationStore } from '../../stores/destination-store';
@@ -6,15 +6,18 @@ import { useSettingsStore } from '../../stores/settings-store';
 import { WorkspaceSetupWizard } from './WorkspaceSetupWizard';
 import { WorkspaceEditor } from './WorkspaceEditor';
 import { EDIT_WORKSPACE_EVENT, changeWorkspaceFolder, currentWorkspaceName, renameCurrentWorkspace } from './WorkspaceActions';
-import { CUSTOM_PREFIX, isCustomBucket, newCustomId, sshRow, type CustomCommand } from './AgentAllocator';
-import { sshComputer, sshComputers } from '../../stores/ssh-computers-store';
+import { isCustomBucket, type CustomCommand } from './AgentAllocator';
+import { FRESH_CUSTOM, seedFromLive } from './seed-shells';
+import { sshComputer, sshComputers, useSshComputers } from '../../stores/ssh-computers-store';
 import { SSH_PLAIN } from '../../lib/ssh-computers';
 import { openSshSession } from '../../lib/ssh-open';
 import { sshLaunchPending } from '../../lib/ssh-launch';
 import { POWERSHELL_BUCKET, isPowerShell, pickPowerShell } from '../../lib/powershell';
 import { detectShellsOnce } from '../../lib/detected-shells';
 import { PLAIN_BUCKET, bucketOfShell, planSpaceEdit, type LiveShell } from '../../lib/space-edit-plan';
-import { createTerminalSession, createAgentSession, createCommandSession, CliNotFoundError, CliInstallingError } from '../../lib/create-terminal-session';
+import { NEW_SPACE_ON_EVENT, computerOfShells, foldersOn, foldersUsedOn, rememberFolderOn, shellsThere } from '../../lib/space-on-computer';
+import { createTerminalSession, createAgentSession, createCommandSession, properName, CliNotFoundError, CliInstallingError } from '../../lib/create-terminal-session';
+import { agentUpdateFinished, agentUpdateUnderway } from '../../lib/resource-provider';
 import { useDockStore } from '../../stores/dock-store';
 import { useToastStore } from '../../stores/toast-store';
 import { useTerminalStore, buildGridLayout } from '../../stores/terminal-store';
@@ -61,6 +64,9 @@ const liveSessions = (): TerminalSession[] =>
 
 const sshOf = new Map<string, { computer: string; cli: string }>();
 
+/** What a terminal on another computer was opened to run there, when it is no agent: a command, or its PowerShell. */
+const ranThere = new Map<string, Pick<LiveShell, 'command' | 'powershell'>>();
+
 function sshIdentity(s: TerminalSession): { computer: string; cli: string } | undefined {
   if (s.ssh?.computer) return { computer: s.ssh.computer, cli: s.ssh.cli || SSH_PLAIN };
   return sshLaunchPending(s.id) ? sshOf.get(s.id) : undefined;
@@ -70,7 +76,7 @@ function describeLive(sessions: TerminalSession[]): LiveShell[] {
   const plainIsPowerShell = isPowerShell(useSettingsStore.getState().settings.terminal.defaultShell);
   return sessions.filter((s) => !s.background).map((s) => {
     const ssh = sshIdentity(s);
-    if (ssh) return { id: s.id, ssh };
+    if (ssh) return { id: s.id, ssh, ...(ssh.cli === SSH_PLAIN ? ranThere.get(s.id) : {}) };
     if (s.type === 'agent') return { id: s.id, ...(s.cliId ? { cliId: s.cliId } : {}) };
     const command = sshOf.has(s.id) ? '' : commandOf.get(s.id)?.trim() ?? '';
     if (command) return { id: s.id, command };
@@ -78,28 +84,6 @@ function describeLive(sessions: TerminalSession[]): LiveShell[] {
     return { id: s.id, ...(powershell ? { powershell } : {}) };
   });
 }
-
-function seedFromLive(shells: LiveShell[]): { rows: CustomCommand[]; allocation: Record<string, number> } {
-  const computers = sshComputers();
-  const rows: CustomCommand[] = [];
-  for (const shell of shells) {
-    if (shell.ssh) {
-      const { computer, cli } = shell.ssh;
-      if (!rows.some((r) => r.ssh && r.ssh.computer === computer && r.ssh.cli === cli)) rows.push(sshRow(newCustomId(rows), { computer, cli }, computers));
-    } else if (shell.command && !rows.some((r) => !r.ssh && r.command === shell.command)) {
-      rows.push({ id: newCustomId(rows), command: shell.command });
-    }
-  }
-  rows.push({ id: newCustomId(rows), command: '' });
-  const allocation: Record<string, number> = {};
-  for (const shell of shells) {
-    const bucket = bucketOfShell(shell, rows);
-    if (bucket !== PLAIN_BUCKET) allocation[bucket] = (allocation[bucket] ?? 0) + 1;
-  }
-  return { rows, allocation };
-}
-
-const FRESH_CUSTOM = (): CustomCommand[] => [{ id: `${CUSTOM_PREFIX}1`, command: '' }];
 
 const spaceProjectId = (): string | null => useProjectStore.getState().currentProject?.metadata.id ?? null;
 
@@ -147,6 +131,9 @@ export const WorkspaceRail: React.FC = () => {
   const [approval, setApproval] = useState<SpaceApproval>(() => rememberedSpaceApproval());
   const chooseApproval = useCallback((value: SpaceApproval) => { rememberSpaceApproval(value); setApproval(value); }, []);
   const [agentView, setAgentView] = useState<'terminal' | 'chat'>('terminal');
+  const [computerId, setComputerId] = useState<string | null>(null);
+  const savedComputers = useSshComputers();
+  const there = computerId ? savedComputers.find((one) => one.id === computerId) ?? null : null;
   const [recentFolders, setRecentFolders] = useState<string[]>([]);
   const [presets, setPresets] = useState<Array<{ id: string; name: string; terminals: number }>>([]);
 
@@ -155,7 +142,7 @@ export const WorkspaceRail: React.FC = () => {
   const wizardState = useRef({ open: wizardOpen, parked: wizardParked, mode, isSwarm, step });
   wizardState.current = { open: wizardOpen, parked: wizardParked, mode, isSwarm, step };
   const draftSnapshot = useRef<{id:string|null;value:SpaceWizardDraft}>({id:null,value:null!});
-  draftSnapshot.current = {id:draftId,value:{parked:wizardParked,withStart,step,folder,name,layout,allocation,customCommands,isSwarm,swarmGoal,pairShape,skipPermissions,approval,agentView}};
+  draftSnapshot.current = {id:draftId,value:{parked:wizardParked,withStart,step,folder,name,layout,allocation,customCommands,isSwarm,swarmGoal,pairShape,skipPermissions,approval,agentView,computer:computerId}};
   const bringWizardForward = useCallback(() => {
     const id=draftIdRef.current;
     const saved=catalog.current.drafts.find(d=>d.id===id);
@@ -166,7 +153,8 @@ export const WorkspaceRail: React.FC = () => {
   }, []);
   const resumeDraftRef = useRef<(id:string)=>boolean>(()=>false);
   const resumeParkedDraft = useCallback((target:'space'|'type') => {
-    const saved=catalog.current.drafts.find(d=>d.id===draftIdRef.current) ?? catalog.current.drafts.at(-1);
+    // One being made for another computer is gone back to from that computer, not from here.
+    const saved=catalog.current.drafts.find(d=>d.id===draftIdRef.current&&!d.value.computer) ?? catalog.current.drafts.filter(d=>!d.value.computer).at(-1);
     if(!saved || !saved.value.parked || (target==='space'&&saved.value.isSwarm))return false;
     if(target==='space'&&saved.value.step==='start')saved.value={...saved.value,step:'open'};
     return resumeDraftRef.current(saved.id);
@@ -217,7 +205,7 @@ export const WorkspaceRail: React.FC = () => {
     draftIdRef.current=record.id;setDraftId(record.id);
     setMode('create');setCompact(false);setWithStart(d.withStart);setStep(d.step);setFolder(d.folder);setName(d.name);setLayout(d.layout);
     setAllocation(d.allocation);setCustomCommands(d.customCommands.length?d.customCommands:FRESH_CUSTOM());
-    setIsSwarm(d.isSwarm);setSwarmGoal(d.swarmGoal);setPairShape(d.pairShape);setSkipPermissions(d.skipPermissions===true);setApproval(d.approval==='edits'||d.approval==='auto'?d.approval:'ask');setAgentView(d.agentView==='chat'?'chat':'terminal');setLaunchError(null);
+    setIsSwarm(d.isSwarm);setSwarmGoal(d.swarmGoal);setPairShape(d.pairShape);setSkipPermissions(d.skipPermissions===true);setApproval(d.approval==='edits'||d.approval==='auto'?d.approval:'ask');setAgentView(d.agentView==='chat'?'chat':'terminal');setComputerId(d.computer??null);setLaunchError(null);
     wizardState.current={open:true,parked,mode:'create',isSwarm:d.isSwarm,step:d.step};
     useOpenWorkspacesStore.getState().ensureSpaceSetupRow(record.id,d.name || (d.step === 'start' ? 'Create workspace' : ''),!parked);
     wizardPlacement.current={rowKey:useOpenWorkspacesStore.getState().activeKey,projectId:catalogProject.current};
@@ -263,6 +251,7 @@ export const WorkspaceRail: React.FC = () => {
       setCustomCommands(FRESH_CUSTOM());
       setPairShape(null);
       setWithStart(false);
+      setComputerId(null);
     };
 
     const openNew = (event: Event) => {
@@ -271,14 +260,27 @@ export const WorkspaceRail: React.FC = () => {
       newDraft();
     };
 
+    const openOn = (event: Event) => {
+      const id = (event as CustomEvent<{ computerId?: string }>).detail?.computerId;
+      if (running.current || !id || !sshComputer(id)) return;
+      const begun = catalog.current.drafts.find(draft => draft.value.computer === id);
+      if (begun) resumeDraftRef.current(begun.id);
+      else newDraft({ computer: id, step: 'agents', folder: foldersUsedOn(id)[0] ?? '' });
+    };
+
     const openEdit = (asEditor: boolean) => {
       if (running.current) return;
       stashCurrent(true);draftIdRef.current=null;setDraftId(null);
       resetWizard();
-      const live = describeLive(liveSessions());
+      const shells = liveSessions();
+      const all = describeLive(shells);
+      const on = asEditor ? computerOfShells(all) : null;
+      const elsewhere = on && sshComputer(on) ? on : null;
+      const live = elsewhere ? shellsThere(elsewhere, all) : all;
+      setComputerId(elsewhere);
       const seeded = seedFromLive(live);
       setCustomCommands(seeded.rows);
-      const root = useFileExplorerStore.getState().rootPath || '';
+      const root = elsewhere ? shells.find((s) => s.ssh?.folder)?.ssh?.folder ?? '' : useFileExplorerStore.getState().rootPath || '';
       setMode('edit');
       setCompact(asEditor);
       setStep('agents');
@@ -287,7 +289,7 @@ export const WorkspaceRail: React.FC = () => {
       setAllocation(seeded.allocation);
       if (asEditor) setName(currentWorkspaceName());
       setWizardOpen(true);
-      void loadWizardLists(root);
+      if (!elsewhere) void loadWizardLists(root);
     };
     const openAgents = () => openEdit(false);
     const openEditor = () => openEdit(true);
@@ -296,6 +298,7 @@ export const WorkspaceRail: React.FC = () => {
     const openNewAgents = () => { if(!running.current)newDraft({withStart:true,step:'start'}); };
 
     window.addEventListener('spalestudio:new-workspace', openNew);
+    window.addEventListener(NEW_SPACE_ON_EVENT, openOn);
     window.addEventListener('spalestudio:new-workspace-agents', openNewAgents);
     window.addEventListener('spalestudio:new-swarm', openSwarm);
     window.addEventListener('spalestudio:configure-agents', openAgents);
@@ -303,6 +306,7 @@ export const WorkspaceRail: React.FC = () => {
     return () => {
       window.removeEventListener(EDIT_WORKSPACE_EVENT, openEditor);
       window.removeEventListener('spalestudio:new-workspace', openNew);
+      window.removeEventListener(NEW_SPACE_ON_EVENT, openOn);
       window.removeEventListener('spalestudio:new-workspace-agents', openNewAgents);
       window.removeEventListener('spalestudio:new-swarm', openSwarm);
       window.removeEventListener('spalestudio:configure-agents', openAgents);
@@ -347,14 +351,14 @@ export const WorkspaceRail: React.FC = () => {
       if (savedOpenDraftId.current === draftId || draftIdRef.current !== draftId) return;
       const record=catalog.current.drafts.find(d=>d.id===draftId);
       if(!record)return;
-      record.value={parked:wizardParked,withStart,step,folder,name,layout,allocation,customCommands,isSwarm,swarmGoal,pairShape,skipPermissions,approval,agentView};
+      record.value={parked:wizardParked,withStart,step,folder,name,layout,allocation,customCommands,isSwarm,swarmGoal,pairShape,skipPermissions,approval,agentView,computer:computerId};
       catalog.current.activeId=wizardParked?null:draftId;
       useOpenWorkspacesStore.getState().ensureSpaceSetupRow(draftId,name || (step === 'start' ? 'Create workspace' : ''),false);
       publishCatalog();
     };
     if(wizardParked){save();return;}
     const timer=setTimeout(save,250);return()=>clearTimeout(timer);
-  },[draftId,wizardOpen,wizardParked,mode,withStart,step,folder,name,layout,allocation,customCommands,isSwarm,swarmGoal,pairShape,skipPermissions,approval,agentView,launchProgress,liveProjectId]);
+  },[draftId,wizardOpen,wizardParked,mode,withStart,step,folder,name,layout,allocation,customCommands,isSwarm,swarmGoal,pairShape,skipPermissions,approval,agentView,computerId,launchProgress,liveProjectId]);
 
   useEffect(() => {
     const set = useSpaceStageStore.getState().setStage;
@@ -461,6 +465,25 @@ export const WorkspaceRail: React.FC = () => {
     return () => document.removeEventListener('keydown', onKey);
   }, [wizardVisible]);
 
+  /** One shell of a SpaleSpace on another computer: that computer's agent, its PowerShell, a command typed there, or a plain terminal. */
+  const spawnThere = useCallback(async (bucket: string | null, signal?: AbortSignal) => {
+    const computer = sshComputer(computerId ?? undefined);
+    if (!computer) throw new Error('That computer is not saved here any more.');
+    const cli = bucket && AGENT_CMD[bucket] ? bucket : SSH_PLAIN;
+    const command = bucket && isCustomBucket(bucket) ? customCommands.find((c) => c.id === bucket)?.command.trim() ?? '' : '';
+    const run = bucket === POWERSHELL_BUCKET ? 'powershell' : command;
+    const session = await openSshSession(computer, cli, { signal, name: properName(null) }, true,
+      skipPermissions ? 'skip' : approval, undefined, { ...(folder ? { folder } : {}), ...(run ? { run } : {}) });
+    sshOf.set(session.id, { computer: computer.id, cli });
+    if (bucket === POWERSHELL_BUCKET) ranThere.set(session.id, { powershell: true });
+    else if (command) ranThere.set(session.id, { command });
+    if (cli !== SSH_PLAIN && agentView === 'chat') {
+      session.guiMode = true;
+      useTerminalStore.getState().setGuiMode(session.id, true);
+    }
+    return session;
+  }, [computerId, folder, customCommands, skipPermissions, approval, agentView]);
+
   const spawn = useCallback(async (bucket: string, cwd: string | undefined, signal?: AbortSignal, onPreparationProgress?: (progress: CliPreparationProgress) => void) => {
     if (isCustomBucket(bucket)) {
       const row = customCommands.find((c) => c.id === bucket);
@@ -526,6 +549,13 @@ export const WorkspaceRail: React.FC = () => {
     });
     retile();
   }, []);
+
+  /** The terminals that had to wait, shown in the places their tiles have kept, with nothing else moved or left. */
+  const revealInPlace = (slots: readonly (string | null)[]) => useTerminalStore.setState((s) => {
+    const sessions = inOrderOf(s.sessions.map((x) => (slots.includes(x.id) ? { ...x, background: false } : x)), slots, (x) => x.id);
+    const visible = sessions.filter((x) => !x.background).map((x) => x.id);
+    return { sessions, layout: visible.length ? buildGridLayout(visible) : s.layout };
+  });
 
   const failureMessage = (err: unknown): string => {
     if (err instanceof CliInstallingError) return err.cli + ' is being installed. Wait for installation to finish.';
@@ -605,7 +635,8 @@ export const WorkspaceRail: React.FC = () => {
     assertCurrent();
     const signal = context.signal;
     const total = Math.max(1, layout);
-    const cwd = folder || undefined;
+    const on = sshComputer(computerId ?? undefined);
+    const cwd = on ? undefined : folder || undefined;
     let made = 0;
 
     console.log(
@@ -628,59 +659,71 @@ export const WorkspaceRail: React.FC = () => {
       projectId: spaceProjectId(), name: name.trim() || 'SpaleSpace',
       rows: launchRows });
     setWizardOpen(false);
-    const created: string[] = [];
+    const slots: (string | null)[] = launchRows.map(() => null);
+    const openedIds = () => slots.filter((id): id is string => !!id);
+    let shown = false;
     const launchDraftId=draftIdRef.current;
-    const opened = (session: TerminalSession) => {
-      if(created.length===0 && launchDraftId)useOpenWorkspacesStore.getState().completeSpaceSetupRow(launchDraftId);
-      bindSpaceTerminal(launchToken, String(created.length), session);
-      created.push(session.id);
+    const opened = (slot: number, session: TerminalSession) => {
+      if(made===0 && launchDraftId)useOpenWorkspacesStore.getState().completeSpaceSetupRow(launchDraftId);
+      bindSpaceTerminal(launchToken, String(slot), session);
+      slots[slot] = session.id;
+      made++;
     };
     try {
     try {
-      if (withAgents) {
+      if (withAgents && !on) {
         setLaunchProgress('Preparing agent memory…');
         await ensureMemoryFor(
           Object.entries(allocation).filter(([, n]) => n > 0).map(([bucket]) => bucket),
           cwd,
         );
         assertCurrent();
-        for (const [bucket, count] of Object.entries(allocation)) {
-          for (let i = 0; i < count && made < total; i++) {
-            setLaunchProgress(`Opening shell ${made + 1} of ${total}…`);
-            const rowKey = String(made);
-            opened(await spawn(bucket, cwd, signal, progress => {
-              if (context.isCurrent() && !signal.aborted) updateSpaceCliPreparation(launchToken, progress, rowKey);
-            })); assertCurrent(); made++;
-          }
-        }
       }
-      const filled = total - made;
+      const filled = total - requestedBuckets.length;
       if (withAgents && filled > 0) {
         console.log(`[workspace] ${filled} slot(s) had no agent assigned — opening plain terminals`);
       }
-      for (; made < total; made++) {
+      // An agent whose CLI is being updated opens last: an update takes minutes, and the other terminals do not need it.
+      const queue = launchRows.map((_, slot) => slot);
+      const waiting = new Set<number>();
+      for (let slot = queue.shift(); slot !== undefined; slot = queue.shift()) {
+        const bucket = requestedBuckets[slot];
+        const row = slot;
+        const progress = (value: CliPreparationProgress) => {
+          if (context.isCurrent() && !signal.aborted) updateSpaceCliPreparation(launchToken, value, String(row));
+        };
+        const cli = !on && bucket && !isCustomBucket(bucket) ? AGENT_CMD[bucket] : undefined;
+        if (cli && waiting.has(slot)) {
+          if (!shown) { shown = true; reveal(openedIds()); }
+          await agentUpdateFinished(cli, progress); assertCurrent();
+        } else if (cli && await agentUpdateUnderway(cli, progress)) {
+          assertCurrent();
+          waiting.add(slot); queue.push(slot);
+          continue;
+        }
+        assertCurrent();
         setLaunchProgress(`Opening shell ${made + 1} of ${total}…`);
-        opened(await createTerminalSession({ cwd, signal }, true)); assertCurrent();
+        opened(slot, await (on ? spawnThere(bucket ?? null, signal) : bucket ? spawn(bucket, cwd, signal, progress) : createTerminalSession({ cwd, signal }, true))); assertCurrent();
       }
     } catch (err) {
       if (!context.isCurrent() || signal.aborted) throw err;
-      if (created.length > 0) {
+      if (made > 0) {
         setWizardOpen(false);
-        throw new Error(created.length + ' of ' + total + ' shells opened. ' + failureMessage(err));
+        throw new Error(made + ' of ' + total + ' shells opened. ' + failureMessage(err));
       }
       dismissSpaceLaunch(launchToken);
       setWizardOpen(true);
       throw err;
     } finally {
-      if (context.isCurrent() && !signal.aborted) reveal(created);
+      if (context.isCurrent() && !signal.aborted) { if (shown) revealInPlace(slots); else reveal(openedIds()); }
     }
 
     assertCurrent();
     if (withAgents && isSwarm && swarmGoal.trim()) {
-      void seedGoal(created, swarmGoal);
+      void seedGoal(openedIds(), swarmGoal);
     }
 
-    if (folder) {
+    if (folder && !on) {
       useFileExplorerStore.getState().setRootPath(folder);
       useGitStore.getState().setRepoPath(folder);
     }
@@ -700,9 +743,9 @@ export const WorkspaceRail: React.FC = () => {
         ?? 'Shells opened, but the workspace could not be saved.');
     }
     useToastStore.getState().addToast('success', `Created workspace "${finalName}".`);
-    if (folder) rememberSpaceFolder(folder);
+    if (on) rememberFolderOn(on.id, folder); else if (folder) rememberSpaceFolder(folder);
     finishSpaceLaunch(launchToken, useEnhancedWorkspaceStore.getState().currentWorkspaceId);
-    if (withAgents) await armPairLink(created);
+    if (withAgents) await armPairLink(openedIds());
     } finally {
       if (context.isCurrent() && !signal.aborted) finishSpaceLaunch(launchToken, useEnhancedWorkspaceStore.getState().currentWorkspaceId);
       else dismissSpaceLaunch(launchToken);
@@ -712,14 +755,17 @@ export const WorkspaceRail: React.FC = () => {
   const applyEdit = async (): Promise<void> => {
     const total = Math.max(1, layout);
     const cwd = useFileExplorerStore.getState().rootPath || undefined;
-    const plan = planSpaceEdit(describeLive(liveSessions()), total, allocation, customCommands);
+    const on = compact ? sshComputer(computerId ?? undefined) : undefined;
+    const live = describeLive(liveSessions());
+    const plan = planSpaceEdit(on ? shellsThere(on.id, live) : live, total, allocation, customCommands);
     const addedIds: string[] = [];
-    await ensureMemoryFor([...new Set(plan.open)], cwd);
+    if (!on) await ensureMemoryFor([...new Set(plan.open)], cwd);
 
     try {
       for (const id of plan.close) useTerminalStore.getState().removeSession(id);
-      for (const bucket of plan.open) addedIds.push((await spawn(bucket, cwd)).id);
-      for (let i = 0; i < plan.plain; i++) addedIds.push((await createTerminalSession({ cwd }, true)).id);
+      for (const bucket of plan.open) addedIds.push((await (on ? spawnThere(bucket) : spawn(bucket, cwd))).id);
+      for (let i = 0; i < plan.plain; i++) addedIds.push((await (on ? spawnThere(null) : createTerminalSession({ cwd }, true))).id);
+      if (on && addedIds.length) rememberFolderOn(on.id, folder);
     } finally {
       reveal(addedIds);
       if (addedIds.length === 0) retile();
@@ -764,10 +810,60 @@ export const WorkspaceRail: React.FC = () => {
     });
   };
 
+  const pickFolderThere = async (computer: NonNullable<typeof there>) => {
+    const picked = await pickFolder({ title: `Folder on ${computer.name}`, startIn: folder || null, there: foldersOn(computer) });
+    if (picked) setFolder(picked);
+  };
+
+  if (mode === 'create' && computerId) {
+    if (!wizardVisible) return null;
+    const scope = spaceNameScope(savedSpaces, spaceProjectId());
+    const taken = entityNameError('space', scope, name);
+    return (
+      <WorkspaceEditor
+        creating
+        there={there}
+        computers={savedComputers}
+        onComputer={(id) => { setComputerId(id); setFolder(foldersUsedOn(id)[0] ?? ''); }}
+        name={name}
+        onNameChange={setName}
+        nameError={there ? taken : 'That computer is not saved here any more.'}
+        nameSuggestion={there && taken ? freeEntityName(scope, name, null, 'SpaleSpace') : null}
+        folder={folder}
+        onChangeFolder={() => { if (there) void pickFolderThere(there); }}
+        layout={layout}
+        onLayoutChange={changeLayout}
+        allocation={allocation}
+        onAllocationChange={setAllocation}
+        customCommands={customCommands}
+        onCustomCommandsChange={setCustomCommands}
+        live={[]}
+        skipPermissions={skipPermissions}
+        onSkipPermissionsChange={chooseSkipPermissions}
+        approval={approval}
+        onApprovalChange={chooseApproval}
+        agentView={agentView}
+        onAgentViewChange={setAgentView}
+        progress={launchProgress}
+        error={launchError}
+        onApply={() => { if (there && !taken) void runLaunch(true); }}
+        onCancel={() => { void cancelWizard(); }}
+      />
+    );
+  }
+
   if (mode === 'edit' && compact) {
     if (!wizardVisible) return null;
     const currentId = useEnhancedWorkspaceStore.getState().currentWorkspaceId;
     const taken = name.trim() ? spaceNameError(name, currentId) : null;
+    const mixShells = () => {
+      const seeded = seedFromLive(describeLive(liveSessions()));
+      setComputerId(null);
+      setCustomCommands(seeded.rows);
+      setAllocation(seeded.allocation);
+      setLayout(Math.max(1, liveSessions().length));
+      setFolder(useFileExplorerStore.getState().rootPath || '');
+    };
     return (
       <EditorShells>
         {(live) => (
@@ -776,15 +872,17 @@ export const WorkspaceRail: React.FC = () => {
             onNameChange={setName}
             nameError={taken}
             nameSuggestion={taken ? freeSpaceName(name, currentId) : null}
+            there={there}
+            onMix={mixShells}
             folder={folder}
-            onChangeFolder={() => { void changeWorkspaceFolder().then(() => setFolder(useFileExplorerStore.getState().rootPath || '')); }}
+            onChangeFolder={() => { if (there) { void pickFolderThere(there); return; } void changeWorkspaceFolder().then(() => setFolder(useFileExplorerStore.getState().rootPath || '')); }}
             layout={layout}
             onLayoutChange={changeLayout}
             allocation={allocation}
             onAllocationChange={setAllocation}
             customCommands={customCommands}
             onCustomCommandsChange={setCustomCommands}
-            live={live}
+            live={there ? shellsThere(there.id, live) : live}
             skipPermissions={skipPermissions}
             onSkipPermissionsChange={chooseSkipPermissions}
             approval={approval}

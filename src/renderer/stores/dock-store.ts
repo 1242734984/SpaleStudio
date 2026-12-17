@@ -684,6 +684,8 @@ interface DockStore {
   hasTerminalCells: () => boolean;
   addTerminalToGrid: (item: TerminalGridItem, activeSessionId?: string | null) => void;
   removeTerminalCell: (sessionId: string) => void;
+  /** Puts a terminal in the cell of another tile, at its place and size. */
+  replaceTerminalCell: (sessionId: string, item: TerminalGridItem) => void;
   swapTerminalCells: (aSessionId: string, bSessionId: string) => void;
   moveTerminalCell: (draggedSessionId: string, targetSessionId: string, zone: Exclude<TerminalDropZone, 'center'>, span: boolean) => void;
   dropTerminal: (draggedSessionId: string, targetSessionId: string, zone: TerminalDropZone, span?: boolean) => void;
@@ -1045,6 +1047,20 @@ export const useDockStore = create<DockStore>((set, get) => {
         }
       }
       get().bump();
+    },
+
+    replaceTerminalCell: (sessionId, item) => {
+      const next = `dock_${item.isAgent ? 'agent' : 'terminal'}_${item.sessionId}`;
+      const replaced = (node: unknown): unknown => {
+        if (Array.isArray(node)) return node.map(replaced);
+        if (!node || typeof node !== 'object') return node;
+        const tab = node as IJsonTabNode;
+        if (tab.type === 'tab' && (tab.config as { sessionId?: string } | undefined)?.sessionId === sessionId) {
+          return { ...tab, id: next, name: stripLegacyAvatar(item.displayName ?? item.name), config: { ...tab.config, sessionId: item.sessionId } };
+        }
+        return Object.fromEntries(Object.entries(node).map(([key, value]) => [key, key === 'config' ? value : replaced(value)]));
+      };
+      get().fromJson(replaced(get().model.toJson()) as IJsonModel);
     },
 
     swapTerminalCells: (aSessionId, bSessionId) => {

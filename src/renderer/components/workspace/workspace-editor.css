@@ -83,6 +83,7 @@
   font-family: var(--font-mono); font-size: 11px; color: var(--text-tertiary);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left;
 }
+.wed-folder-txt span.is-said { direction: ltr; font-family: inherit; }
 .wed-folder-txt span bdi { direction: ltr; unicode-bidi: isolate; }
 .wed-btn {
   flex: none; height: 26px; padding: 0 10px; border-radius: var(--radius-sm);
@@ -114,6 +115,17 @@
 .wed-note { margin: 0; font-size: 11.5px; line-height: 1.45; color: var(--text-tertiary); }
 .wed-note.is-warn { color: var(--warning); }
 
+.wed-label-on { font-style: normal; font-weight: 500; margin-left: 5px; color: var(--text-tertiary); }
+.wed-where {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px 0 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--info) 13%, transparent); color: var(--info); font-size: 12px; font-weight: 600; white-space: nowrap;
+}
+.wed-asking { margin: 0 0 9px; padding: 7px 10px; border-radius: var(--radius-md); background: color-mix(in srgb, var(--text-primary) 5%, transparent); color: var(--text-secondary); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.wed-asking.is-bad { background: color-mix(in srgb, var(--warning) 12%, transparent); color: var(--warning); }
+.wed-mix { margin-top: 12px; padding: 4px 2px; border: 0; background: none; color: var(--text-tertiary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.wed-mix:hover { color: var(--text-primary); }
+.wed-mix:focus-visible { outline: none; box-shadow: var(--ring); border-radius: var(--radius-sm); }
+.wed-input:read-only { color: var(--text-secondary); background: transparent; }
 .wed-main .stg-fill { width: 100%; margin-bottom: 9px; }
 .wed-main .stg-roster { gap: 5px; }
 .wed-main > div > .stg-roster { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }

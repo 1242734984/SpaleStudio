@@ -32,7 +32,7 @@ export function reconcileTerminalRuntime(session: TerminalSession, snapshot: Ter
     ...session,
     ...(clearAgent ? {
       agentId: undefined, agentAvatar: undefined, conversationId: undefined,
-      resumeCliId: undefined, restoringConversation: false, autoAccept: false,
+      resumeCliId: undefined, restoringConversation: false, autoAccept: false, permission: undefined,
       resourceProvider: undefined, guiMode: false, historyBindingValid: false,
     } : {}),
     archiveId: snapshot.archiveId || session.archiveId,

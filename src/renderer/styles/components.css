@@ -66,9 +66,9 @@ body[data-sidebar-resizing] {
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 30px;
+  height: 34px;
   flex-shrink: 0;
-  padding: 0 6px 0 12px;
+  padding: 0 6px 0 7px;
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
@@ -112,14 +112,15 @@ body[data-sidebar-resizing] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 26px;
+  height: 26px;
   flex-shrink: 0;
-  opacity: 0.75;
-  transition: opacity var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
-.sb-nav-row:hover .sb-nav-icon { opacity: 0.9; }
-.sb-nav-row.is-active .sb-nav-icon { color: var(--text-accent); opacity: 1; }
+.sb-nav-row:hover .sb-nav-icon { background: color-mix(in srgb, var(--text-primary) 9%, transparent); color: var(--text-primary); }
+.sb-nav-row.is-active .sb-nav-icon { color: var(--text-accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
 
 .sb-nav-label {
   flex: 1;
@@ -171,24 +172,31 @@ body[data-sidebar-resizing] {
 
 .sb-head-title {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 7px;
   min-width: 0;
   overflow: hidden;
 }
 
+.sb-head-mark { display: inline-flex; flex: none; color: var(--text-tertiary); }
 .sb-head-label {
-  font-size: 12px;
-  font-weight: var(--weight-medium);
-  color: var(--text-tertiary);
+  font-size: 12.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-secondary);
   white-space: nowrap;
 }
 
 .sb-head-count {
-  font-size: 11px;
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  font-size: 10.5px;
   font-weight: var(--weight-medium);
+  line-height: 1.4;
+  text-align: center;
   font-variant-numeric: tabular-nums;
-  color: var(--text-quaternary);
+  color: var(--text-tertiary);
 }
 
 .sb-head-actions {
@@ -364,10 +372,10 @@ body[data-sidebar-resizing] {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 36px;
+  height: 38px;
   flex-shrink: 0;
-  padding: 0 6px 0 12px;
-  border-radius: var(--radius-md);
+  padding: 0 6px 0 7px;
+  border-radius: 10px;
   color: var(--text-secondary);
   cursor: pointer;
   outline: none;
@@ -425,21 +433,25 @@ body[data-sidebar-resizing] {
   width: 2px;
   border-radius: 0 2px 2px 0;
 }
-.sb-row.is-focused:not(.is-active) .sb-row-icon { opacity: 1; }
 .sb-row.is-focused:not(.is-active) .sb-row-label { font-weight: var(--weight-medium); }
 
 .sb-row-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 26px;
+  height: 26px;
   flex-shrink: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ws-accent) 14%, transparent);
   color: var(--ws-accent);
-  opacity: 0.85;
-  transition: opacity var(--dur-fast) var(--ease-out);
+  transition: background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
 }
-.sb-row.is-active .sb-row-icon { opacity: 1; }
+.sb-row:hover .sb-row-icon { background: color-mix(in srgb, var(--ws-accent) 20%, transparent); }
+.sb-row.is-active .sb-row-icon {
+  background: color-mix(in srgb, var(--ws-accent) 24%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ws-accent) 34%, transparent);
+}
 
 .sb-row-label {
   flex: 1;
@@ -452,7 +464,7 @@ body[data-sidebar-resizing] {
   font-weight: var(--weight-normal);
   letter-spacing: var(--track-snug);
 }
-.sb-row.is-active .sb-row-label { font-weight: var(--weight-medium); }
+.sb-row.is-active .sb-row-label { font-weight: var(--weight-semibold); }
 
 .sb-row.is-quiet { color: var(--text-tertiary); }
 .sb-row.is-quiet .sb-row-icon { opacity: 0.45; }
@@ -523,7 +535,10 @@ body[data-sidebar-resizing] {
   font-weight: var(--weight-semibold);
 }
 
+/* It comes over the count when the row is pointed at, so the counts and arrows of all rows stay in one line. */
 .sb-row-more {
+  position: absolute;
+  right: 28px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -545,8 +560,8 @@ body[data-sidebar-resizing] {
 }
 .sb-row:hover .sb-row-more,
 .sb-row:focus-visible .sb-row-more,
-.sb-row.is-active .sb-row-more,
 .sb-row.has-menu .sb-row-more { opacity: 1; }
+.sb-row:has(.sb-row-more):is(:hover, :focus-visible, .has-menu) > :is(.sb-badge, .sb-crew) { visibility: hidden; }
 .sb-row-more:hover,
 .sb-row.has-menu .sb-row-more { color: var(--text-primary); background: var(--bg-hover); }
 .sb-row-more:active { background: var(--bg-press); }
@@ -560,6 +575,7 @@ body[data-sidebar-resizing] {
   flex: 0 1 auto;
   min-height: 0;
   max-height: 55%;
+  border-top: 1px solid var(--border-subtle, var(--border-primary));
 }
 .sb-chats .sb-head { height: 34px; }
 .sb-chat-list {
@@ -720,8 +736,9 @@ body[data-sidebar-resizing] {
   flex-direction: column;
   gap: 1px;
   flex-shrink: 0;
-  margin: -2px 0 2px;
-  padding-left: 28px;
+  margin: -1px 0 4px 20px;
+  padding-left: 9px;
+  border-left: 1px solid color-mix(in srgb, var(--ws-accent) 26%, transparent);
 }
 
 .cli-rename {
@@ -827,11 +844,11 @@ body[data-sidebar-resizing] {
 .sb-sub-item.is-focused::before {
   content: '';
   position: absolute;
-  left: -12px;
+  left: -10.5px;
   top: 4px;
   bottom: 4px;
   width: 2px;
-  border-radius: 0 2px 2px 0;
+  border-radius: 2px;
   background: var(--ws-accent);
   pointer-events: none;
 }
@@ -868,6 +885,7 @@ body[data-sidebar-resizing] {
   box-shadow: 0 0 6px -1px var(--success);
 }
 .sb-sub-state[data-state='idle'] { background: var(--warning); }
+.sb-sub-state[data-state='asking'] { background: var(--warning); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 22%, transparent); }
 .sb-sub-state[data-state='stopped'] {
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--text-quaternary);
