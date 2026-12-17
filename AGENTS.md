@@ -336,6 +336,16 @@ was really installed.
 - To try an update without a release, a debug build takes its releases from a server on this computer
   (`SPALE_UPDATE_FEED=http://127.0.0.1:<port>`). `scripts/check-app-update-browser.cjs` holds the interface half.
 
+## The installer closes SpaleStudio and looks whether it is gone
+
+`SpaleStudio.exe` is several processes: the window and a `--mcp-memory` for every agent, also for agents outside of
+SpaleStudio. They go one after another, and agents start their memory again. So `src-tauri/nsis/close-running.nsh` sets the
+programs aside, closes what runs and counts until nothing is left; it never takes one failed try for an answer. A newer
+version goes over the older one without its uninstaller. `src-tauri/nsis/installer.nsi` is tauri-bundler's own template
+with a few marked lines: when tauri-cli gets a new one, carry them over. After a change there, or with a new tauri-cli,
+`cargo tauri build`, then `npm run check:installer`. It installs a stand-in under another name and never touches the
+installed SpaleStudio.
+
 ## Full screen is left as soon as the window does not fill its screen
 
 In full screen Windows gives the window no frame: nothing to drag at its corners, and a maximized one covers the

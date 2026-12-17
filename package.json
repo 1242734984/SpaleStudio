@@ -1,6 +1,6 @@
 {
   "name": "spalestudio",
-  "version": "1.8.98",
+  "version": "1.8.99",
   "description": "SpaleStudio desktop workspace. React and TypeScript renderer with the Rust/Tauri shell in src-tauri; Windows WebView2 runtime.",
   "license": "MIT",
   "author": "spixyy7",
@@ -33,6 +33,7 @@
     "check:grid-shape": "tsx scripts/check-grid-shape.ts",
     "check:dock-resize-browser": "node scripts/check-dock-resize-browser.cjs",
     "check:dock-focus-browser": "node scripts/check-dock-focus-browser.cjs",
+    "check:installer": "node scripts/check-installer-running.mjs",
     "check:web-client": "node scripts/check-web-client-browser.cjs",
     "check:archive-preview": "tsx scripts/check-archive-preview-cache.ts",
     "check:shell-paths": "tsx scripts/check-shell-paths.ts",

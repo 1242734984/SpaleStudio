@@ -1,6 +1,6 @@
 [package]
 name = "spale-shell"
-version = "1.8.98"
+version = "1.8.99"
 edition = "2021"
 authors = ["spixyy7"]
 license = "MIT"

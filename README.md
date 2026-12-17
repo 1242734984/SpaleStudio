@@ -126,7 +126,7 @@ src/renderer/        React + TypeScript interface
 src/shared/          types, constants and catalogues shared by interface and shell
 src-tauri/src/       Rust shell
 src-tauri/locales/   texts drawn by the shell
-src-tauri/nsis/      installer licence text and pictures
+src-tauri/nsis/      installer: script, closing a running SpaleStudio, licence text, pictures
 src-tauri/static/    native dialog pages
 src-tauri/tests/     test data
 ```
