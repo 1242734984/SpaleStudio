@@ -43,16 +43,56 @@ export function lookForOtherSpaces(again = false): Promise<void> {
   if (!ask) return Promise.resolve();
   if (round) return again ? round.then(() => lookForOtherSpaces(true)) : round;
   useOtherSpaces.setState({ looking: true });
+  // Each computer is shown as soon as it answers. What its page heard since is newer than the end of this round.
+  const told = new Set<string>();
+  const off = window.spalestudio.onOtherSpaces?.((one) => {
+    told.add(one.id);
+    if (one.state === 'on') answered.set(one.id, Date.now());
+    useOtherSpaces.setState((s) => {
+      const [row] = joined(s.computers, [one], answered, Date.now());
+      return { computers: s.computers.some((old) => old.id === one.id) ? s.computers.map((old) => (old.id === one.id ? row : old)) : [...s.computers, row] };
+    });
+  });
   round = ask(again).then(({ computers }) => {
     const at = Date.now();
-    for (const one of computers) if (one.state === 'on') answered.set(one.id, at);
-    useOtherSpaces.setState((s) => ({ computers: joined(s.computers, computers, answered, at), asked: true }));
+    for (const one of computers) if (one.state === 'on' && !told.has(one.id)) answered.set(one.id, at);
+    useOtherSpaces.setState((s) => ({ computers: joined(s.computers, computers, answered, at).map((one) => (told.has(one.id) && s.computers.find((row) => row.id === one.id)) || one), asked: true }));
   }).catch(() => undefined).finally(() => {
+    off?.();
     round = null;
     lastRound = Date.now();
     useOtherSpaces.setState({ looking: false });
   });
   return round;
+}
+
+/** What a page of that computer just heard from it: its rows here say the same at once, not with the next round. */
+export function heardChats(computerId: string, chats: ReadonlyArray<{ id: string; title: string; provider: string; status: string; updatedAt: number }>): void {
+  heard(computerId, 'chats', chats.slice(0, 60).map(({ id, title, provider, status, updatedAt }) => ({ id, title, provider, status, updatedAt })));
+}
+
+/** The same of the SpaleSpaces there and the terminals in them. */
+export function heardSpaces(computerId: string, spaces: ReadonlyArray<{ id: string; name: string; sessionIds?: string[] }>,
+  sessions: ReadonlyArray<{ id: string; name: string; cliId?: string | null; state?: string | null; swarm?: { id: string } | null }>): void {
+  const known = new Map(sessions.map((one) => [one.id, one]));
+  heard(computerId, 'spaces', spaces.slice(0, 40).map(({ id, name, sessionIds = [] }) => {
+    const inside = sessionIds.flatMap((one) => known.get(one) ?? []);
+    return { id, name: name || 'SpaleSpace', terminals: sessionIds, swarm: inside.find((one) => one.swarm)?.swarm?.id ?? null,
+      shells: inside.map((one) => ({ id: one.id, name: one.name, cli: one.cliId ?? null, state: one.state ?? null })) };
+  }));
+}
+
+function heard<K extends 'chats' | 'spaces'>(computerId: string, what: K, rows: OtherComputer[K]): void {
+  useOtherSpaces.setState((s) => {
+    const at = s.computers.findIndex((one) => one.id === computerId);
+    if (at < 0 || s.computers[at].state !== 'on' || JSON.stringify(s.computers[at][what]) === JSON.stringify(rows)) return s;
+    return { computers: s.computers.map((one, index) => (index === at ? { ...one, [what]: rows } : one)) };
+  });
+}
+
+/** A chat of that computer that was just deleted from here. */
+export function forgetChat(computerId: string, chatId: string): void {
+  useOtherSpaces.setState((s) => ({ computers: s.computers.map((one) => (one.id === computerId ? { ...one, chats: one.chats?.filter((chat) => chat.id !== chatId) } : one)) }));
 }
 
 export const showsOtherSpaces = (settings: { otherComputersSpaces?: boolean }): boolean => settings.otherComputersSpaces !== false;

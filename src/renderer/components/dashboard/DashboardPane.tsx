@@ -340,7 +340,7 @@ export const DashboardPane: React.FC = () => {
         )}
 
         {(sshOpen > 0 || savedComputers > 0) && (
-          <div className="dsh-area dsh-area-agents dsh-card">
+          <div className="dsh-area dsh-area-agents dsh-card dsh-ssh">
             <SshSessions onShow={onFocusTerminal} />
             <RemoteComputers />
           </div>

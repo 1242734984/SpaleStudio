@@ -34,6 +34,7 @@ const WEB_ENTRY = path.resolve(__dirname, 'src/web/main.tsx');
 // a browser can; the app's build never sees this.
 export const WEB_STAND_INS: Record<string, string> = {
   'src/renderer/stores/chat-store.ts': 'src/web/stand-ins/chat-store.ts',
+  'src/renderer/lib/chat-host.ts': 'src/web/stand-ins/chat-host.ts',
   'src/renderer/lib/browser/open-url.ts': 'src/web/stand-ins/open-url.ts',
   'src/renderer/lib/permission-consent.ts': 'src/web/stand-ins/permission-consent.ts',
   'src/renderer/lib/browser-places.ts': 'src/web/stand-ins/browser-places.ts',

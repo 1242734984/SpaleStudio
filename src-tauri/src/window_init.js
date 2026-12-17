@@ -134,7 +134,7 @@
   const ASYNC = new Set([
     'cliPrepareLaunch',
     'appUpdateCheck',
-    'claudeCodeDetect', 'claudeSessionsList',
+    'claudeCodeDetect', 'claudeSessionsList', 'claudeLastMode',
     'agentUsageBatch',
     'toolchainDetectAll', 'toolchainDetectOne',
     'aiListModels', 'assistChat', 'summarizeTerminalContext', 'aiCompleteCode', 'nameConversation',
@@ -165,6 +165,7 @@
   const EVENT_OF = {
     onRemoteRequest: 'remote:request',
     onRemoteEvent: 'remote:event',
+    onOtherSpaces: 'otherSpaces:heard',
     onAddonsOpen: 'spalestudio:open-addons',
     onBrowserState: 'browser:state',
     onBrowserOpenUrl: 'browser:openUrl',

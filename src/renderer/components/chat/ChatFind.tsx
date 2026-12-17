@@ -8,7 +8,7 @@ import { ChevronDown, ChevronUp, X } from 'lucide-react';
 const MAX_MATCHES = 2000;
 const ALL = 'chat-find';
 const ACTIVE = 'chat-find-active';
-const TEXT = '.chat-user-row p, .chat-markdown, .chat-markdown__plain, .chat-reasoning-row p, .chat-work-entry strong, .chat-work-entry > button > span, .chat-work-entry pre, .chat-error-row span, .chat-note-row, .chat-approval-card__head strong, .chat-approval-card__detail';
+const TEXT = '.chat-user-row p, .chat-markdown, .chat-markdown__plain, .chat-reasoning-row p, .chat-work-group__toggle strong, .chat-work-entry strong, .chat-work-entry > button > span, .chat-work-entry pre, .chat-error-row span, .chat-note-row, .chat-approval-card__head strong, .chat-approval-card__detail';
 
 function blockRanges(block: Element, needle: string, out: Range[]): void {
   const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {

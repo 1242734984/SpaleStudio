@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, KeyRound, Pencil, Plus, Star, Trash2, UserRound } from 'lucide-react';
 import { Popover } from '../common/Popover';
-import { accountName, chosenAccount, pickAccount, useCliAccountsStore, type AccountCli } from '../../stores/cli-accounts-store';
+import { accountName, chosenAccount, pickAccount, type AccountCli } from '../../stores/cli-accounts-store';
 import { AGENT_CLI_BY_ID } from '../../../shared/agent-clis';
+import { useChatHost } from '../../lib/chat-host';
 import { AccountLimits } from './UsageLimits';
 import './account-chip.css';
 
@@ -27,6 +28,7 @@ export const AccountChip: React.FC<AccountChipProps> = ({ cli, scope, where, ico
   const [draft, setDraft] = useState('');
   const editing = useRef<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const { accounts: useCliAccountsStore, computer } = useChatHost();
   const store = useCliAccountsStore();
   const supported = cli === 'claude' || cli === 'codex';
   const id = cli as AccountCli;
@@ -76,11 +78,11 @@ export const AccountChip: React.FC<AccountChipProps> = ({ cli, scope, where, ico
         </span>
         {chosen === accountId && <Check size={13} strokeWidth={3} aria-hidden="true" />}
       </button>
-      <button type="button" className="acct-action" aria-label={`Rename ${title}`} title="Rename"
-        onClick={() => startRename(accountId)}><Pencil size={12} aria-hidden="true" /></button>
+      {!computer && <button type="button" className="acct-action" aria-label={`Rename ${title}`} title="Rename"
+        onClick={() => startRename(accountId)}><Pencil size={12} aria-hidden="true" /></button>}
       {fallback !== accountId && <button type="button" className="acct-action" aria-label={`Make ${title} the default`} title="Make default"
         onClick={() => { void run(store.activate(id, accountId === OWN ? null : accountId)).catch(() => {}); }}><Star size={12} aria-hidden="true" /></button>}
-      {removable && <button type="button" className="acct-action acct-remove" aria-label={`Remove ${title}`} title="Remove"
+      {removable && !computer && <button type="button" className="acct-action acct-remove" aria-label={`Remove ${title}`} title="Remove"
         onClick={() => { void run(store.remove(accountId)).catch(() => {}); }}><Trash2 size={12} aria-hidden="true" /></button>}
     </div>
   );
@@ -103,7 +105,7 @@ export const AccountChip: React.FC<AccountChipProps> = ({ cli, scope, where, ico
     {open && <Popover anchorRef={button} align="right" gap={6} className="asg-menu acct-menu" role="listbox" aria-label={`${cliName} accounts`} onClose={close}>
       <div className="acct-head">{heading}</div>
       <div className="acct-cards">
-        {card(OWN, nameOf(OWN), 'Signed in on this computer', false, false)}
+        {card(OWN, nameOf(OWN), computer ? `Signed in on ${computer}` : 'Signed in on this computer', false, false)}
         {mine.map(account => card(account.id, account.name, account.kind === 'apiKey' ? 'API key' : `${cliName} login`, account.kind === 'apiKey', true))}
       </div>
       {adding
@@ -121,6 +123,7 @@ export const AccountChip: React.FC<AccountChipProps> = ({ cli, scope, where, ico
             <button type="submit" className="acct-save" disabled={!name.trim() || (kind === 'apiKey' && !key.trim())}>Add account</button>
           </div>
         </form>
+        : computer ? <p className="acct-kind">Accounts are added in SpaleStudio on {computer}.</p>
         : <button type="button" className="acct-add" onClick={() => setAdding(true)}><Plus size={13} aria-hidden="true" /> Add account</button>}
       {error && <p className="acct-error" role="alert">{error}</p>}
     </Popover>}

@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { confirmChatDeletion } from '../../stores/chat-delete-confirmation-store';
-import { chatDefaultConfig, chatProviderLabel, sortedChatThreads, useChatStore } from '../../stores/chat-store';
+import { chatProviderLabel, useListedChats } from '../../stores/chat-store';
 import { useProjectStore } from '../../stores/project-store';
 import { useToastStore } from '../../stores/toast-store';
 import { deleteCapturedChats } from '../../lib/bulk-chat-delete';
-import { openNewSpaleChat, openSpaleChat } from '../../lib/open-spale-chat';
+import { useChatHost } from '../../lib/chat-host';
 import { useThreadMarks, watchChatThreadMarks } from '../../lib/chat-thread-marks';
 import { ThreadsPanel, ThreadsShell, adjacentThreadId, threadWalkOrder, type ThreadsMode } from './ChatThreads';
-import { folderKey, threadPill, type ThreadRow } from './chat-threads-model';
+import { threadPill, type ThreadRow } from './chat-threads-model';
 
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -18,7 +18,9 @@ const deletionScope = (): string => JSON.stringify([
 ]);
 
 export const SpaleChatThreads: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const threads = useChatStore(s => s.threads);
+  const host = useChatHost();
+  const { store: useChatStore, open: openChat } = host;
+  const threads = useListedChats(useChatStore);
   const selectedId = useChatStore(s => s.selectedId);
   const providers = useChatStore(s => s.providers);
   const listLoaded = useChatStore(s => s.listLoaded);
@@ -38,6 +40,8 @@ export const SpaleChatThreads: React.FC<{ children: React.ReactNode }> = ({ chil
   useEffect(() => {
     const store = useChatStore.getState();
     store.wire();
+    // Read and unread are marks of the chats on this computer; another one keeps its own.
+    if (host.computer) return;
     watchChatThreadMarks();
     if (!store.listLoaded) void store.loadList();
   }, []);
@@ -55,7 +59,7 @@ export const SpaleChatThreads: React.FC<{ children: React.ReactNode }> = ({ chil
     focusComposer();
   }, [focusComposer]);
 
-  const rows = useMemo<ThreadRow[]>(() => Object.values(threads).map(thread => {
+  const rows = useMemo<ThreadRow[]>(() => threads.map(thread => {
     const active = thread.status === 'running' || thread.status === 'waiting';
     const isUnseen = thread.id in unseen && !active;
     return {
@@ -65,24 +69,18 @@ export const SpaleChatThreads: React.FC<{ children: React.ReactNode }> = ({ chil
   }), [threads, pinned, unseen]);
   const providerLabel = useCallback((provider: string) => chatProviderLabel(providers, provider), [providers]);
 
-  const openThread = useCallback((id: string) => { openSpaleChat(id); settle(); }, [settle]);
+  const openThread = useCallback((id: string) => { openChat(id); settle(); }, [settle, openChat]);
   const newThread = useCallback(async (cwd?: string) => {
     if (busy.current.creating) return;
     busy.current.creating = true; setCreating(true);
     try {
-      if (!cwd) { if (await openNewSpaleChat()) settle(); return; }
-      const store = useChatStore.getState();
-      const catalogue = store.providers.length ? store.providers : await store.loadProviders();
-      const newest = sortedChatThreads(useChatStore.getState().threads);
-      const last = (newest.find(thread => folderKey(thread.cwd) === folderKey(cwd)) ?? newest[0])?.provider ?? null;
-      const created = await store.create(chatDefaultConfig(catalogue, cwd, last));
-      openSpaleChat(created.id); settle();
+      if (await host.startNew(cwd)) settle();
     } catch (error) {
       useToastStore.getState().addToast('error', `New thread: ${errorText(error)}`);
     } finally {
       busy.current.creating = false; setCreating(false);
     }
-  }, [settle]);
+  }, [settle, host]);
 
   const remove = useCallback(async (id: string) => {
     const thread = useChatStore.getState().threads[id];
@@ -113,8 +111,8 @@ export const SpaleChatThreads: React.FC<{ children: React.ReactNode }> = ({ chil
   const step = useCallback((direction: 'previous' | 'next') => {
     const marks = useThreadMarks.getState();
     const next = adjacentThreadId(threadWalkOrder(rows, marks.grouping, marks.collapsed), useChatStore.getState().selectedId, direction);
-    if (next) { openSpaleChat(next); focusComposer(); }
-  }, [rows, focusComposer]);
+    if (next) { openChat(next); focusComposer(); }
+  }, [rows, focusComposer, openChat]);
 
   const swap = useRef<{ id: string | null; phase: '' | 'a' | 'b' }>({ id: selectedId, phase: '' });
   if (swap.current.id !== selectedId) swap.current = { id: selectedId, phase: swap.current.phase === 'a' ? 'b' : 'a' };

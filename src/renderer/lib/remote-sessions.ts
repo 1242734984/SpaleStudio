@@ -21,7 +21,7 @@ import { startTerminalWithAdmission } from './resource-command';
 import { detectShellsOnce } from './detected-shells';
 import { activityTextForDisplay } from './swarm/activity-text';
 import { startAgentTile, typeAtAgent } from './agent-tile';
-import { spacePermissionFor, spacePermissionLaunch, type SpacePermission } from './agent-launch-options';
+import { permissionFields, spacePermissionFor, spacePermissionLaunch, type SpacePermission } from './agent-launch-options';
 import { lastInformativeLine } from '../components/dashboard/dashboard-model';
 import type { HistoryMessage } from '../components/terminal/tile-chat-items';
 import { supportsNativeHistoryVerification } from './native-history-capabilities';
@@ -703,7 +703,7 @@ export function remoteSessionMethods(helpers: { push: Push; requireFolder: (path
         ? await createTerminalSession({ cwd, ...(name ? { name } : {}), ...(shell ? { shell: shell.path, shellArgs: shell.kind === 'wsl' && shell.distro ? ['-d', shell.distro] : undefined } : {}) }, true)
         : await createAgentSession({ cli, cwd, ...(name ? { name } : {}), ...(launchArgs.length ? { launchArgs } : {}), ...(allowed && Object.keys(allowed.env).length ? { env: allowed.env } : {}) }, true);
       if (permission !== 'ask') {
-        const patch = permission === 'skip' ? { autoAccept: true } : { permission };
+        const patch = permissionFields(permission);
         Object.assign(session, patch);
         useTerminalStore.setState((s) => ({ sessions: s.sessions.map((x) => (x.id === session.id ? { ...x, ...patch } : x)) }));
       }

@@ -85,23 +85,24 @@ export const Conversation: React.FC<{ session: RemoteSession; onShowTerminal: ()
     [commands.rows, chips.supported, chips.models.length, chips.efforts.length]);
   const slash = useSlashMenu({ text: draft, onText: setDraft, rows: slashRows, disabled: ended, onRun: (row) => chipOf(row)?.click() });
   const files = useWebAttachments(id, setSendError);
-  const [pending, setPending] = useState<{ text: string; at: number } | null>(null);
+  /** A message on its way, as in a tile (`terminal/TileChat.tsx`). */
+  const [pending, setPending] = useState<{ text: string; at: number; sent: boolean; had: number } | null>(null);
+  const saidBefore = (text: string) => items.filter((item) => item.kind === 'user' && item.text === text.trim()).length;
   useEffect(() => {
-    if (!pending) return;
-    const arrived = items.some((item) => item.kind === 'user' && item.text === pending.text.trim());
-    if (arrived || Date.now() - pending.at > 60_000) setPending(null);
-  }, [items, pending]);
+    if (pending && (saidBefore(pending.text) > pending.had || (pending.sent && !busy && Date.now() - pending.at > 60_000))) setPending(null);
+  }, [items, pending, busy]);
   const pendingRow = useMemo<ChatPendingSend | undefined>(() => (pending ? {
     item: { id: 'web-pending', kind: 'user', text: pending.text, createdAt: pending.at, seq: Number.MAX_SAFE_INTEGER, streaming: false, attachments: [] },
-    phase: 'sending',
+    phase: pending.sent ? 'sent' : 'sending',
   } : undefined), [pending]);
 
   const deliver = async (text: string) => {
     const command = slashCommandName(text);
-    await webCall('session.send', { sessionId: id, text });
+    if (!command) setPending({ text, at: Date.now(), sent: false, had: saidBefore(text) });
+    try { await webCall('session.send', { sessionId: id, text }); } catch (failure) { if (alive.current) setPending(null); throw failure; }
     // A command whose answer is drawn on the terminal's screen shows the terminal, as the tile does.
     if (command && slashAnswersInTerminal(cli, text, commands.known)) onShowTerminal();
-    if (alive.current && !command) setPending({ text, at: Date.now() });
+    if (alive.current && !command) setPending((current) => (current && current.text === text ? { ...current, at: Date.now(), sent: true } : current));
   };
   const heldKey = `web:${id}`;
   const held = useHeldMessages(heldKey, {
@@ -111,15 +112,16 @@ export const Conversation: React.FC<{ session: RemoteSession; onShowTerminal: ()
     onError: (failure) => { if (alive.current) setSendError(reason(failure)); },
   });
   const send = async () => {
-    const text = withFiles(draft.trim(), files.inserts);
+    const typed = draft.trim();
+    const text = withFiles(typed, files.inserts);
     if (!text || sending || files.uploading) return;
     if (busy || asking) { holdMessage(heldKey, text); setDraft(''); files.clear(); return; }
-    setSending(true); setSendError('');
+    setSending(true); setSendError(''); setDraft('');
     try {
       await deliver(text);
-      if (alive.current) { setDraft(''); files.clear(); }
+      if (alive.current) files.clear();
     } catch (failure) {
-      if (alive.current) setSendError(reason(failure));
+      if (alive.current) { setDraft((current) => (current ? `${typed}\n${current}` : typed)); setSendError(reason(failure)); }
     } finally {
       if (alive.current) setSending(false);
     }
@@ -153,7 +155,7 @@ export const Conversation: React.FC<{ session: RemoteSession; onShowTerminal: ()
                 : 'The same agent as in the terminal. Nothing here is saved as a chat.'}</p>
             <button type="button" className="tile-chat-terminal" onClick={onShowTerminal}><SquareTerminal size={13} aria-hidden="true" /> Show terminal</button>
           </div>
-          : <ChatTranscript items={items} pending={pendingRow} status={chatStatus(session.state)} onApprove={() => {}} bottomInset={12} />}
+          : <ChatTranscript items={items} pending={pendingRow} status={chatStatus(session.state)} onApprove={() => {}} bottomInset={12} receipts={screenOnly ? undefined : 'taken'} onInterrupt={busy ? interrupt : undefined} />}
         <div className="chat-thread-layout__composer">
           {showAsk && <WebAsk session={session} who={who} prompt={prompt} onShowTerminal={onShowTerminal} onSent={() => setAnswered({ key: askedKey, at: Date.now() })} />}
           {sendError && <div className="chat-inline-error" role="alert">

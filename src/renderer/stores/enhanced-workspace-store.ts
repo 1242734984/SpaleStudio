@@ -239,7 +239,7 @@ export const useEnhancedWorkspaceStore = create<EnhancedWorkspaceStore>((set, ge
         terminalConfigs: live.map(s => ({ ...byId.get(s.id), name: s.name, cwd: s.cwd, shell: s.shell,
           type: s.resumeCliId ? 'agent' : s.type, cliId: s.resumeCliId || s.cliId, agentId: s.agentId,
           agentAvatar: s.agentAvatar, historyKey: s.historyKey, archiveId: s.archiveId,
-          conversationId: s.conversationId, autoAccept: s.autoAccept, permission: s.permission, guiMode: s.guiMode || undefined, chatDeck: s.chatDeck, ssh: s.ssh, sshTyped: s.sshTyped })) };
+          conversationId: s.conversationId, autoAccept: s.autoAccept, permission: s.permission, modeRead: s.modeRead, guiMode: s.guiMode || undefined, chatDeck: s.chatDeck, ssh: s.ssh, sshTyped: s.sshTyped })) };
     }
     const id = state.currentWorkspaceId;
     if (id && state.workspaceOpenChecker?.(id)) {

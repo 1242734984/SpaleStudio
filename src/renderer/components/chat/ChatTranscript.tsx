@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, CircleAlert, Copy, Loader2, SquareTerminal, Wrench, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, CircleAlert, Copy, FilePen, FileText, Search, SquareTerminal, Wrench, X, type LucideIcon } from 'lucide-react';
 import { answerAttachmentIds, formatElapsed, formatMessageTime } from './chat-assist';
 import { enhanceCodeBlocks, runCodeAction } from './chat-code-blocks';
 import { ChatFind } from './ChatFind';
@@ -13,6 +13,8 @@ import { AttachmentCard, ChatArtifacts, withoutSvgSketches } from './ChatAttachm
 import { RetryAnswer, SourceChips, sourcesFrom } from './ChatSources';
 import { ChatImagePreview } from './ChatImagePreview';
 import { ToolBody } from './ToolCode';
+import { MessageState, type MessageStateKind } from './MessageState';
+import { changedLines, doingNow, runWords, stepWords, stillRuns, workOf, type Work } from './tool-runs';
 import { useTranscriptScroll } from '../../hooks/useTranscriptScroll';
 
 
@@ -73,7 +75,7 @@ const RowTime: React.FC<{ at: number }> = ({ at }) => (
   <time className="chat-row-time" dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()}>{formatMessageTime(at)}</time>
 );
 
-const UserRow: React.FC<{ item: ChatItem; threadId?: string; delivery?: ChatPendingSend['phase'] }> = ({ item: sent, threadId, delivery }) => {
+const UserRow: React.FC<{ item: ChatItem; threadId?: string; delivery?: ChatPendingSend['phase']; state?: MessageStateKind }> = ({ item: sent, threadId, delivery, state = delivery }) => {
   const item = useMemo(() => { const text = visibleText(sent.text); return text === sent.text ? sent : { ...sent, text }; }, [sent]);
   const foldable = item.text.length > FOLD_CHARS || item.text.split(/\r?\n/).length > FOLD_LINES;
   const [folded, setFolded] = useState(true);
@@ -84,10 +86,10 @@ const UserRow: React.FC<{ item: ChatItem; threadId?: string; delivery?: ChatPend
     <article className={`chat-user-row${delivery ? ' chat-user-row--pending' : ''}${images.length ? ' chat-user-row--media' : ''}${foldable && folded ? ' chat-user-row--folded' : ''}`}>
       {threadId && images.length > 0 && <div className="chat-user-images">{images.map(a => <AttachmentCard key={a.id} threadId={threadId} attachment={a} message />)}</div>}
       {threadId && files.length > 0 && <div className="chat-attachment-strip chat-attachment-strip--message">{files.map(a => <AttachmentCard key={a.id} threadId={threadId} attachment={a} compact />)}</div>}
-      {delivery && <div className="chat-upload-status" role="status"><Loader2 size={12} className="asg-spin" aria-hidden="true" />{delivery === 'uploading' ? 'Uploading…' : 'Sending…'}</div>}
       {item.text && <p>{item.text}</p>}
       {foldable && <button type="button" onClick={() => setFolded(value => !value)}>{folded ? 'Show more' : 'Show less'}</button>}
     </article>
+    {state && <MessageState state={state} />}
     <div className="chat-row-actions chat-row-actions--user">{!delivery && item.createdAt > 0 && <RowTime at={item.createdAt} />}<CopyMessage text={item.text} what="message" /></div>
     </div>
   );
@@ -145,26 +147,36 @@ const ReasoningRow: React.FC<{ item: ChatItem }> = ({ item }) => {
   );
 };
 
+const WORK_ICONS: Record<Work, LucideIcon> = { command: SquareTerminal, read: FileText, edit: FilePen, search: Search, other: Wrench };
+
+const StepMark: React.FC<{ status: 'failed' | 'completed' | 'running' | null }> = ({ status }) => (status === 'failed'
+  ? <span className="chat-work-entry__status chat-work-entry__status--failed"><X size={12} aria-hidden="true" /><span className="chat-sr-only">Failed</span></span>
+  : status === 'completed'
+    ? <span className="chat-work-entry__status chat-work-entry__status--completed"><Check size={12} aria-hidden="true" /><span className="chat-sr-only">Completed</span></span>
+    : status === 'running'
+      ? <span className="chat-work-entry__status"><i className="chat-work-entry__running" /><span className="chat-sr-only">Running</span></span>
+      : null);
+
+const ChangedLines: React.FC<{ items: readonly ChatItem[] }> = ({ items }) => {
+  const { added, removed } = useMemo(() => changedLines(items), [items]);
+  return <>{added > 0 && <span className="chat-work-entry__added">+{added}</span>}{removed > 0 && <span className="chat-work-entry__removed">−{removed}</span>}</>;
+};
+
 const WorkEntry: React.FC<{ item: ChatItem; running: boolean; threadId?: string; shownInAnswer?: ReadonlySet<string> }> = ({ item, running, threadId, shownInAnswer }) => {
   const [open, setOpen] = useState(false);
   const hasText = !!item.text || !!item.code;
-  const command = item.kind === 'command';
-  const label = command ? item.title : item.detail;
+  const { title, of } = stepWords(item);
+  const Icon = WORK_ICONS[workOf(item)];
   return (
     <div className="chat-work-entry">
       <button type="button" disabled={!hasText} aria-expanded={hasText ? open : undefined} onClick={() => setOpen(value => !value)}>
-        {command ? <SquareTerminal size={13} aria-hidden="true" /> : <Wrench size={13} aria-hidden="true" />}
-        <strong>{command ? 'Run' : (item.title || 'Tool')}</strong>
-        {label && <span>{label}</span>}
+        <Icon size={14} aria-hidden="true" />
+        <strong>{title}</strong>
+        {of && <span title={of}>{of}</span>}
         <i className="chat-work-entry__spacer" />
-        {item.status === 'failed'
-          ? <span className="chat-work-entry__status chat-work-entry__status--failed"><X size={11} aria-hidden="true" /><span className="chat-sr-only">Failed</span></span>
-          : item.status === 'completed'
-            ? <span className="chat-work-entry__status chat-work-entry__status--completed"><Check size={11} aria-hidden="true" /><span className="chat-sr-only">Completed</span></span>
-            : running
-              ? <span className="chat-work-entry__status"><i className="chat-work-entry__running" /><span className="chat-sr-only">Running</span></span>
-              : null}
-        {hasText && <ChevronDown size={10} className={`chat-work-entry__chevron${open ? ' chat-chevron--up' : ''}`} aria-hidden="true" />}
+        <ChangedLines items={useMemo(() => [item], [item])} />
+        <StepMark status={item.status === 'failed' || item.status === 'completed' ? item.status : running ? 'running' : null} />
+        {hasText && <ChevronDown size={11} className={`chat-work-entry__chevron${open ? ' chat-chevron--up' : ''}`} aria-hidden="true" />}
       </button>
       {open && hasText && <ToolBody item={item} />}
       {threadId && !!item.attachments?.length && <ChatArtifacts threadId={threadId} item={item} hide={shownInAnswer} />}
@@ -172,38 +184,58 @@ const WorkEntry: React.FC<{ item: ChatItem; running: boolean; threadId?: string;
   );
 };
 
+/** Commands and other tools used one after another: one line for all of them, opened with a press. */
 const WorkGroup: React.FC<{ items: ChatItem[]; running: boolean; threadId?: string; shownInAnswer?: ReadonlySet<string> }> = ({ items, running, threadId, shownInAnswer }) => {
   const [expanded, setExpanded] = useState(false);
-  const hidden = items.length - 1;
-  const shown = expanded ? items : items.slice(-1);
+  const several = items.length > 1;
+  const now = running && items.some(stillRuns);
+  const works = new Set(items.map(workOf));
+  const Icon = WORK_ICONS[works.size === 1 ? workOf(items[0]) : 'command'];
   return (
-    <div className="chat-work-group">
-      {items.length > 1 && (
+    <div className={`chat-work-group${several && expanded ? ' is-open' : ''}`}>
+      {several && (
         <button type="button" className="chat-work-group__toggle" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
-          <ChevronDown size={11} className={expanded ? 'chat-chevron--up' : undefined} aria-hidden="true" />
-          {expanded ? 'Show fewer tool calls' : `+${hidden} previous tool ${hidden === 1 ? 'call' : 'calls'}`}
+          <Icon size={14} aria-hidden="true" />
+          <strong>{runWords(items, now)}</strong>
+          <ChangedLines items={items} />
+          <StepMark status={now ? 'running' : items.every(item => item.status === 'failed') ? 'failed' : items.some(item => !stillRuns(item)) ? 'completed' : null} />
+          <ChevronDown size={11} className={`chat-work-entry__chevron${expanded ? ' chat-chevron--up' : ''}`} aria-hidden="true" />
         </button>
       )}
-      {shown.map(item => <WorkEntry key={item.id} item={item} running={running} threadId={threadId} shownInAnswer={shownInAnswer} />)}
+      {(!several || expanded) && items.map(item => <WorkEntry key={item.id} item={item} running={running} threadId={threadId} shownInAnswer={shownInAnswer} />)}
     </div>
   );
 };
 
-const WorkingRow: React.FC<{ since?: number }> = ({ since }) => {
+/** What the agent is doing now, in a place of its own over the message box: it stays put while the conversation moves. */
+const WorkBar: React.FC<{ doing: string; since?: number; tokens?: string; onInterrupt?: () => void }> = ({ doing, since, tokens, onInterrupt }) => {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!since) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [since]);
-  return <div className="chat-working-row"><span aria-hidden="true"><i /><i /><i /></span>Working…{!!since && <time className="chat-working-row__time">{formatElapsed(now - since)}</time>}</div>;
+  return (
+    <div className="chat-working-row">
+      <i aria-hidden="true" />
+      <div className="chat-working-row__words">
+        <b role="status" title={doing}>{doing}</b>
+        {(!!since || !!tokens) && <small>
+          {!!since && <time className="chat-working-row__time">{formatElapsed(now - since)}</time>}
+          {!!since && !!tokens && <span aria-hidden="true">·</span>}
+          {!!tokens && <span className="chat-working-row__tokens">{tokens} tokens</span>}
+        </small>}
+      </div>
+      {onInterrupt && <button type="button" className="chat-working-row__stop" onClick={onInterrupt}>Interrupt</button>}
+    </div>
+  );
 };
 
 const CLIENT_NOTICE = /^Full-history hydration is deprecated\b/;
 
-const ItemRow: React.FC<{ item: ChatItem; threadId?: string; retryText?: string; onApprove: (requestId: string, decision: string) => void }> = ({ item, threadId, retryText, onApprove }) => {
+const ItemRow: React.FC<{ item: ChatItem; threadId?: string; retryText?: string; state?: MessageStateKind; onApprove: (requestId: string, decision: string) => void }> = ({ item, threadId, retryText, state, onApprove }) => {
   switch (item.kind) {
-    case 'user': return <UserRow item={item} threadId={threadId} />;
+    case 'user': return <UserRow item={item} threadId={threadId} state={state} />;
     case 'assistant': return <AssistantRow item={item} threadId={threadId} retryText={retryText} />;
     case 'reasoning': return <ReasoningRow item={item} />;
     case 'approval': return <ChatApprovalCard item={item} onApprove={onApprove} />;
@@ -226,9 +258,17 @@ export interface ChatTranscriptProps {
   onApprove: (requestId: string, decision: string) => void;
   bottomInset?: number;
   onQuote?: (text: string) => void;
+  /**
+   * Says under the person's newest message whether the agent read it. `taken`: a message is in `items` once the agent
+   * took it. `answered`: it is there as soon as it was sent, so only what the agent does after it says so.
+   */
+  receipts?: 'taken' | 'answered';
+  /** What the agent's own program says of its work now: since when, and how many tokens it wrote. */
+  work?: { since?: number; tokens?: string };
+  onInterrupt?: () => void;
 }
 
-export const ChatTranscript: React.FC<ChatTranscriptProps> = ({ threadId, items, pending, status, moreItems, onLoadOlder, onApprove, bottomInset = 24, onQuote }) => {
+export const ChatTranscript: React.FC<ChatTranscriptProps> = ({ threadId, items, pending, status, moreItems, onLoadOlder, onApprove, bottomInset = 24, onQuote, receipts, work, onInterrupt }) => {
   const host = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const running = status === 'running' || status === 'waiting';
@@ -245,6 +285,15 @@ export const ChatTranscript: React.FC<ChatTranscriptProps> = ({ threadId, items,
   useTranscriptScroll(host, stick);
   const shownInAnswer = useMemo(() => answerAttachmentIds(items), [items]);
   const turnStart = useMemo(() => { for (let i = items.length - 1; i >= 0; i -= 1) if (items[i].kind === 'user') return items[i].createdAt; return undefined; }, [items]);
+
+  const newest = useMemo<{ id: string; state: MessageStateKind } | null>(() => {
+    if (!receipts || pending) return null;
+    for (let i = items.length - 1, after = false; i >= 0; i -= 1) {
+      if (items[i].kind === 'user') return { id: items[i].id, state: receipts === 'taken' || !running || after ? 'read' : 'sent' };
+      if (items[i].kind !== 'note') after = true;
+    }
+    return null;
+  }, [items, receipts, pending, running]);
 
   const [awayFromEnd, setAwayFromEnd] = useState(false);
   useEffect(() => {
@@ -289,11 +338,11 @@ export const ChatTranscript: React.FC<ChatTranscriptProps> = ({ threadId, items,
         )}
         {rows.map(row => (row.kind === 'work'
           ? <WorkGroup key={row.id} items={row.items} running={running} threadId={threadId} shownInAnswer={shownInAnswer} />
-          : <ItemRow key={row.item.id} threadId={threadId} item={row.item} retryText={!running && retry?.id === row.item.id ? retry.text : undefined} onApprove={onApprove} />))}
+          : <ItemRow key={row.item.id} threadId={threadId} item={row.item} retryText={!running && retry?.id === row.item.id ? retry.text : undefined} state={newest?.id === row.item.id ? newest.state : undefined} onApprove={onApprove} />))}
         {pending && <UserRow key={pending.item.id} threadId={threadId} item={pending.item} delivery={pending.phase} />}
-        {running && !pending && <WorkingRow since={turnStart} />}
         {awayFromEnd && <div className="chat-scroll-end"><button type="button" onPointerDown={event => event.preventDefault()} onClick={scrollToEnd}><ChevronDown size={13} aria-hidden="true" />Scroll to end{running && <span>· Working</span>}</button></div>}
       </div>
     </div>
+    {running && (!pending || receipts === 'taken') && <WorkBar doing={doingNow(items, status)} since={work?.since ?? turnStart} tokens={work?.tokens} onInterrupt={onInterrupt} />}
   </>;
 };

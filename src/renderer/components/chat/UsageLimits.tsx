@@ -3,7 +3,8 @@ import { RefreshCw } from 'lucide-react';
 import type { UsageLimits, UsageWindow } from '../../../shared/types';
 import { Popover } from '../common/Popover';
 import { AGENT_CLI_BY_ID } from '../../../shared/agent-clis';
-import { accountName, chosenAccount, useCliAccountsStore } from '../../stores/cli-accounts-store';
+import { accountName, chosenAccount } from '../../stores/cli-accounts-store';
+import { useChatHost } from '../../lib/chat-host';
 import { useUsageLimits } from '../../stores/usage-limits-store';
 import { elapsedShare, formatDuration, headline, isExhausted, paceOf, resetsIn, toneOf, type LimitPace } from '../../lib/usage-limits';
 import { OpenMark, openMarkKind } from '../layout/open-marks';
@@ -39,7 +40,7 @@ const LimitRow: React.FC<{ window: UsageWindow; now: number }> = ({ window, now 
 };
 
 export const AccountLimits: React.FC<{ cli: string; account: string; detail: string }> = ({ cli, account, detail }) => {
-  const { limits } = useUsageLimits(cli, account);
+  const { limits } = useUsageLimits(cli, account, false, true, false, useChatHost().limits);
   const now = Date.now();
   if (limits?.status === 'signedOut') return <span className="acct-kind">Not signed in yet</span>;
   if (limits?.status !== 'ok' || !limits.windows.length) return <span className="acct-kind" title={limits?.message}>{detail}</span>;
@@ -64,11 +65,12 @@ export interface UsageLimitsChipProps {
 
 export const UsageLimitsChip: React.FC<UsageLimitsChipProps> = ({ cli, scope, busy = false, compact = false, account: named, mark = false, usedBy, live = false }) => {
   const supported = cli === 'claude' || cli === 'codex';
-  const accounts = useCliAccountsStore();
+  const host = useChatHost();
+  const accounts = host.accounts();
   const load = accounts.load;
   useEffect(() => { if (supported) void load().catch(() => {}); }, [supported, load]);
   const account = named ?? chosenAccount(accounts, cli, scope);
-  const { limits, checking, refresh } = useUsageLimits(cli, account, busy, supported && accounts.loaded, live);
+  const { limits, checking, refresh } = useUsageLimits(cli, account, busy, supported && accounts.loaded, live, host.limits);
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setOpen(false), []);

@@ -66,6 +66,7 @@ import { useRemoteStudio } from './stores/remote-studio-store';
 import { SSH_PLAIN } from './lib/ssh-computers';
 import { sshComputers } from './stores/ssh-computers-store';
 import { resumeAgentHistory } from './lib/resume-agent-history';
+import { withLastMode } from './lib/agent-mode-memory';
 import { awaitPendingTerminalCloses, subscribeTerminalCloses } from './lib/terminal-close';
 import { beginTerminalIO } from './lib/terminal-io';
 import { useSwarmStore, reconcileWithLiveTerminals } from './stores/swarm-store';
@@ -112,7 +113,7 @@ import { useExtensionsStore } from './stores/extensions-store';
 import { getAllExtensionManifests } from './extensions/registry';
 import { useShortcuts } from './hooks/useShortcuts';
 import { agentUpdateFinished, agentUpdateUnderway, prepareAgentCli, buildResourceProfile, resolvedTerminalLaunch } from './lib/resource-provider';
-import { spacePermissionFor, spacePermissionLaunch } from './lib/agent-launch-options';
+import { keptPermission, spacePermissionFor, spacePermissionLaunch } from './lib/agent-launch-options';
 import { properName, createQueuedTerminal, createTerminalSession, createAgentSession as createCliAgentSession, createSplitSession, CliNotFoundError } from './lib/create-terminal-session';
 import { captureMemory, rememberTile, tileAgent, tileHasMoved } from './lib/memory/capture';
 import { Plus } from 'lucide-react';
@@ -1656,7 +1657,7 @@ const MainApp: React.FC = () => {
           const session = await openSshSession(savedComputer, config.ssh.cli ?? SSH_PLAIN, {
             cwd: config.cwd || undefined, signal, onPreparationProgress: preparationProgress, name: config.name || undefined,
             historyKey: history?.historyKey, historyArchiveId: history?.latestArchiveId || undefined,
-          }, false, config.autoAccept ? 'skip' : config.permission ?? 'ask', { folder: config.ssh.folder, conversation: config.ssh.conversation });
+          }, false, keptPermission(config), { folder: config.ssh.folder, conversation: config.ssh.conversation });
           if (signal?.aborted) break;
           const restored = { ...(useTerminalStore.getState().sessions.find(s => s.id === session.id) ?? session) };
           applySavedTerminalIdentity(restored, config, history, useEnhancedWorkspaceStore.getState().currentWorkspaceId);
@@ -1675,7 +1676,7 @@ const MainApp: React.FC = () => {
           const session = await openTypedSshSession(config.sshTyped, {
             cwd: config.cwd || undefined, signal, onPreparationProgress: preparationProgress, name: config.name || undefined,
             historyKey: typedHistory?.historyKey, historyArchiveId: typedHistory?.latestArchiveId || undefined,
-          }, config.autoAccept ? 'skip' : config.permission ?? 'ask');
+          }, keptPermission(config));
           if (signal?.aborted) break;
           if (session) {
             const restored = { ...(useTerminalStore.getState().sessions.find(s => s.id === session.id) ?? session) };
@@ -1696,12 +1697,14 @@ const MainApp: React.FC = () => {
         if (signal?.aborted) break;
         const history = await resolveSavedTerminal(config);
         if (signal?.aborted) break;
+        const exact = savedAgentContinuation(config, history);
+        const kept = exact ? await withLastMode(config, exact.nativeSessionId) : config;
+        if (signal?.aborted) break;
         const identity = (session: TerminalSession) => {
-          applySavedTerminalIdentity(session, config, history, useEnhancedWorkspaceStore.getState().currentWorkspaceId);
+          applySavedTerminalIdentity(session, kept, history, useEnhancedWorkspaceStore.getState().currentWorkspaceId);
           if (!history?.archiveIds.length && config.scrollback) pendingScrollback.set(session.id, config.scrollback);
           launchSession(session);
         };
-        const exact = savedAgentContinuation(config, history);
         if (exact) {
           const heldElsewhere = liveSessionsHoldingHistory({
             historyKey: history?.historyKey || config.historyKey,
@@ -1745,7 +1748,7 @@ const MainApp: React.FC = () => {
           const session = await resumeAgentHistory(exact, {
             signal, present: false, shell: config.shell || settings.terminal.defaultShell || undefined,
             historyKey: history!.historyKey, historyArchiveId: history!.latestArchiveId || undefined,
-            autoApprove: config.autoAccept, approvalMode: config.permission, onSessionCreated: identity, onPreparationProgress: preparationProgress,
+            autoApprove: kept.autoAccept, approvalMode: kept.permission, onSessionCreated: identity, onPreparationProgress: preparationProgress,
           });
           createdSessions[index] = session.id;
           continue;
@@ -1758,7 +1761,7 @@ const MainApp: React.FC = () => {
         const res = freshAgent ? await prepareAgentCli(cliId, preparationProgress) : undefined;
         if (signal?.aborted) break;
         if (cliId === 'codex' && res && 'error' in res) throw new Error(`Codex could not be prepared: ${res.error}`);
-        const skip = freshAgent ? spacePermissionLaunch(cliId, spacePermissionFor(cliId, config.autoAccept ? 'skip' : config.permission ?? 'ask', useCliCapsStore.getState().caps[cliId]?.permissionModes)) : null;
+        const skip = freshAgent ? spacePermissionLaunch(cliId, spacePermissionFor(cliId, keptPermission(config), useCliCapsStore.getState().caps[cliId]?.permissionModes)) : null;
         const launch = res && !('error' in res) ? resolvedTerminalLaunch(cliId, res, skip?.args) : undefined;
         const session = await createQueuedTerminal({
           cwd, name: config.name || undefined, shell: config.shell || settings.terminal.defaultShell || undefined,

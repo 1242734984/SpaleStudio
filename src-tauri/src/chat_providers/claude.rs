@@ -503,6 +503,11 @@ struct Parser {
     turn_id: String,
     model_note: bool,
     msg: Option<StreamMsg>,
+    /// How many blocks of each message have come whole. Claude Code sends every block of a message as an
+    /// `assistant` line of its own, each time from index 0, while the stream counts through the message.
+    whole: HashMap<String, usize>,
+    /// The tokens of this turn's messages so far, so that they are counted while it runs. The turn's result says them once more.
+    spent: ChatUsage,
     messages: usize,
     tools: HashMap<String, ToolInfo>,
     pending: HashMap<String, PendingApproval>,
@@ -519,6 +524,8 @@ impl Parser {
             turn_id: turn_id.to_string(),
             model_note,
             msg: None,
+            whole: HashMap::new(),
+            spent: ChatUsage::default(),
             messages: 0,
             tools: HashMap::new(),
             pending: HashMap::new(),
@@ -667,6 +674,14 @@ impl Parser {
                     None => self.synthetic_msg_id(),
                 };
                 self.msg = Some(StreamMsg { id, blocks: BTreeMap::new() });
+                let usage = &ev["message"]["usage"];
+                self.spent.input_tokens += ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().filter_map(|key| usage[*key].as_i64()).sum::<i64>();
+            }
+            "message_delta" => {
+                if let Some(wrote) = ev["usage"]["output_tokens"].as_i64().filter(|n| *n > 0) {
+                    self.spent.output_tokens += wrote;
+                    out.push(Out::Emit(Emit::Usage(self.spent)));
+                }
             }
             "content_block_start" => {
                 let index = ev["index"].as_u64().unwrap_or(0);
@@ -777,6 +792,7 @@ impl Parser {
                 let index = ev["index"].as_u64().unwrap_or(0);
                 let Some(msg) = self.msg.as_mut() else { return };
                 let Some(block) = msg.blocks.get_mut(&index) else { return };
+                if block.closed { return; }
                 block.closed = true;
                 if let Some(item) = closed_item(block, &mut self.tools) {
                     out.push(Out::Emit(Emit::Item(item)));
@@ -806,6 +822,11 @@ impl Parser {
         let subagent = v["parent_tool_use_id"].as_str().is_some();
         let is_error = v.get("error").is_some_and(|e| !e.is_null()) || message["isApiErrorMessage"] == true;
         let streamed = match self.msg.take() {
+            // A subagent's message comes while the chat's own one may still be streaming.
+            Some(m) if subagent && m.id != mid => {
+                self.msg = Some(m);
+                None
+            }
             Some(m) if m.id == mid || m.id.starts_with(&self.turn_id) => Some(m),
             Some(m) => {
                 self.msg = Some(m);
@@ -815,7 +836,10 @@ impl Parser {
             None => None,
         };
         let content: Vec<Value> = message["content"].as_array().cloned().unwrap_or_default();
+        let before = self.whole.get(&mid).copied().unwrap_or(0);
+        self.whole.insert(mid.clone(), before + content.len());
         for (i, block) in content.iter().enumerate() {
+            let i = before + i;
             let streamed_id = streamed.as_ref().and_then(|m| m.blocks.get(&(i as u64))).map(|b| b.item_id.clone());
             match block["type"].as_str().unwrap_or("") {
                 "text" => {
@@ -867,12 +891,15 @@ impl Parser {
                 _ => {}
             }
         }
-        if let Some(m) = streamed {
-            for (index, block) in m.blocks {
-                if index as usize >= content.len() && !block.closed {
-                    if let Some(item) = closed_item(&block, &mut self.tools) {
-                        out.push(Out::Emit(Emit::Item(item)));
-                    }
+        if let Some(mut m) = streamed {
+            for (index, block) in m.blocks.iter_mut() {
+                if (*index as usize) < before + content.len() { block.closed = true; }
+            }
+            // The rest of this message is still streaming: the next block goes on under the same message.
+            if m.id == mid { self.msg = Some(m); return; }
+            for block in m.blocks.values().filter(|block| !block.closed) {
+                if let Some(item) = closed_item(block, &mut self.tools) {
+                    out.push(Out::Emit(Emit::Item(item)));
                 }
             }
         }
@@ -1656,6 +1683,46 @@ mod tests {
         assert!(assistant.text.is_empty());
         assert_eq!(assistant.received_images.len(),1);
         assert!(!serde_json::to_string(assistant).unwrap().contains("iVBOR"));
+    }
+
+    #[test]
+    fn tokens_are_counted_while_a_turn_runs() {
+        let mut p = Parser::new(TURN, false);
+        let stream = |event: Value| json!({ "type": "stream_event", "event": event }).to_string();
+        let lines = [
+            stream(json!({ "type": "message_start", "message": { "id": "msg_1", "usage": { "input_tokens": 3, "cache_read_input_tokens": 100, "output_tokens": 1 } } })),
+            stream(json!({ "type": "message_delta", "delta": { "stop_reason": "tool_use" }, "usage": { "output_tokens": 40 } })),
+            stream(json!({ "type": "message_start", "message": { "id": "msg_2", "usage": { "input_tokens": 5 } } })),
+            stream(json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 60 } })),
+        ]
+        .join("\n");
+        let seen: Vec<_> = feed_all(&mut p, &lines).into_iter().filter_map(|out| if let Out::Emit(Emit::Usage(u)) = out { Some((u.input_tokens, u.output_tokens, u.cost_usd)) } else { None }).collect();
+        assert_eq!(seen, [(103, 40, None), (108, 100, None)]);
+    }
+
+    #[test]
+    fn an_answer_sent_block_by_block_stands_once() {
+        let mut p = Parser::new(TURN, false);
+        let stream = |event: Value| json!({ "type": "stream_event", "event": event }).to_string();
+        let whole = |block: Value| json!({ "type": "assistant", "message": { "id": "msg_N", "content": [block] }, "parent_tool_use_id": null }).to_string();
+        let lines = [
+            stream(json!({ "type": "message_start", "message": { "id": "msg_N" } })),
+            stream(json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "thinking", "thinking": "" } })),
+            whole(json!({ "type": "thinking", "thinking": "", "signature": "s" })),
+            stream(json!({ "type": "content_block_stop", "index": 0 })),
+            stream(json!({ "type": "content_block_start", "index": 1, "content_block": { "type": "text", "text": "" } })),
+            stream(json!({ "type": "content_block_delta", "index": 1, "delta": { "type": "text_delta", "text": "Test received." } })),
+            json!({ "type": "assistant", "message": { "id": "msg_SUB", "content": [{ "type": "tool_use", "id": "toolu_s", "name": "Grep", "input": { "pattern": "x" } }] }, "parent_tool_use_id": "toolu_p" }).to_string(),
+            whole(json!({ "type": "text", "text": "Test received." })),
+            stream(json!({ "type": "content_block_stop", "index": 1 })),
+            stream(json!({ "type": "message_stop" })),
+        ]
+        .join("\n");
+        let outs = feed_all(&mut p, &lines);
+        let ids: std::collections::BTreeSet<&str> = items(&outs).into_iter().filter(|i| i.kind == ChatItemKind::Assistant).map(|i| i.id.as_str()).collect();
+        assert_eq!(ids.into_iter().collect::<Vec<_>>(), ["msg_N-text-1"]);
+        let answer = last_item(&outs, "msg_N-text-1");
+        assert_eq!((answer.text.as_str(), answer.streaming), ("Test received.", false));
     }
 
     #[test]

@@ -35,7 +35,10 @@ How to follow it:
 1. Before finishing, search for every component that shows the same data or the same control, and change them
    together. The shared parts reach several places at once, so fix there first: `terminal/chat-composer.tsx`,
    `terminal/effort-dial.tsx`, `terminal/tile-model.tsx`, `chat/ComposerMenu.tsx`, `chat/slash-menu.tsx`,
-   `common/Popover.tsx`.
+   `common/Popover.tsx`. The conversation itself is one part everywhere, `chat/ChatTranscript.tsx`: tools used one after
+   another are one line that opens (its words in `chat/tool-runs.ts`), what the agent does now stands in a bar over the
+   message box with the time, the tokens and Interrupt, and a message of the person says how far it got
+   (`chat/MessageState.tsx`). SPX, the phone app, draws the same: keep the two alike.
 2. If one place is left out, say so plainly in the final message, with the reason. Leaving it unsaid is the
    mistake this rule exists for.
 
@@ -163,7 +166,10 @@ Code). The tile keeps the mode Claude Code's line under its input box shows (`re
 `src/renderer/lib/agent-screen.ts`, kept by `src/renderer/lib/agent-mode-memory.ts`): `autoAccept` for bypass,
 `permission` for auto and accept edits; plan mode keeps the one before it. A Swarm agent's mode stays the Swarm's.
 This is true of an agent started again by hand in the same terminal and of one over ssh, and the saved SpaleSpace is
-told too (`workspaceTerminalMode`), so one closed and opened later starts in it as well.
+told too (`workspaceTerminalMode`), so one closed and opened later starts in it as well. A continued conversation never
+calls itself `Claude Code` in its title, so a title like it counts once the mode line is on the screen. `modeRead` tells
+manual from not known: a tile whose mode was never read is continued in the one Claude Code last wrote into that
+conversation (`claudeLastMode`), because Claude Code itself starts a continued conversation in its default mode.
 `scripts/check-tile-mode-browser.cjs` holds this.
 
 ## An agent whose CLI is being updated has its tile already
@@ -278,7 +284,8 @@ there, only calls that read (`workspaces.list`, `sessions.list`, `overview`, `ap
 there, takes over names, agents and what they are doing but no folders, and does not knock again on a computer that has no
 SpaleStudio or refused the sign-in until the person asks. A computer that an ssh from here already reaches but that is not
 saved is shown too (`known`), and is saved the first time something is done with it. Off in Settings > SSH
-(`otherComputersSpaces`). `scripts/check-other-spaces-browser.cjs` holds the interface half.
+(`otherComputersSpaces`). Each computer's answer is shown as soon as it is there (`otherSpaces:heard`), not when the slowest
+one is done. `scripts/check-other-spaces-browser.cjs` holds the interface half.
 
 ## Another computer looks like this one
 
@@ -296,10 +303,14 @@ wizard or list for it:
 - A SpaleSpace of this computer that runs on another one stands under that one in the sidebar from the first moment: by
   the computer of its setup (`SpaceStage.computer`), of its launch (`SpaceLaunch.computer`), of its tiles (`session.ssh`),
   or the one it ran on last (`spaceHomes`). Never by the ssh seen running alone: that is known only seconds later.
+- The chats there are SpaleChat itself (`panels/SpaleChatPanel.tsx` with `host`), not a drawing of it. Every component of
+  SpaleChat takes its chats, accounts, limits, files and folders from `useChatHost()` (`lib/chat-host.ts`), and the host of
+  another computer (`lib/remote-chat-host.ts`) answers through `chat.*` of the protocol. So a change to SpaleChat is there at
+  once; one that calls `window.spalestudio` or a store past the host shows this computer's data on the other one's page.
 - The SpaleStudio there may be older. What it cannot do is left out of the menu with the reason (`canEditFully`), never
   offered and ignored.
 
-`scripts/check-remote-page-browser.cjs` holds this, and `scripts/check-other-spaces-browser.cjs` the sidebar. The Browser
+`scripts/check-remote-page-browser.cjs` holds this, `scripts/check-remote-chat-browser.cjs` its chats, and `scripts/check-other-spaces-browser.cjs` the sidebar. The Browser
 (`browser.css`) and the sidebar both name their classes `sb-…`, and the Browser's styles come in only once it is opened:
 take a name neither has yet.
 

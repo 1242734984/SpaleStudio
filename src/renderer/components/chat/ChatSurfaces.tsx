@@ -3,6 +3,8 @@ import { FileDiff, Files, Globe, Monitor, PanelRight, Smartphone, SquareTerminal
 import { discoverRepository, getStatus } from '../right-panel/git-bridge';
 import { useRightPanelStore, type RightPanelView } from '../right-panel/right-panel-store';
 import { useSettingsStore } from '../../stores/settings-store';
+import { useRemoteStudio } from '../../stores/remote-studio-store';
+import { useChatHost } from '../../lib/chat-host';
 import './chat-surfaces.css';
 
 
@@ -16,6 +18,9 @@ const SURFACES: readonly Surface[] = [
   { view: 'emulator', label: 'Emulator', Icon: Smartphone, hint: 'The Android emulator' },
   { view: 'computers', label: 'Computers', Icon: Monitor, hint: 'The files on your other computers: send, bring here, rename, delete' },
 ];
+
+/** What can stand beside a chat on another computer: its terminals and files. The rest of the list is of this one. */
+const THERE: readonly RightPanelView[] = ['browser', 'terminal', 'editor'];
 
 const LIST_FROM = 1120;
 const MARKS_FROM = 832;
@@ -76,7 +81,8 @@ export const ChatSurfaces: React.FC<{
   const [shape, setShape] = useState<'list' | 'marks' | 'button'>('button');
   const [open, setOpen] = useState(false);
   const shown = useRightPanelStore((s) => (s.collapsed ? null : s.displayedView?.view ?? null));
-  const changes = useFolderChanges(folder, pulse);
+  const { computer, computerId } = useChatHost();
+  const changes = useFolderChanges(computer ? null : folder, pulse);
   const hasComputers = useSettingsStore((s) => (s.settings.sshComputers?.length ?? 0) > 0);
 
   useLayoutEffect(() => {
@@ -101,6 +107,14 @@ export const ChatSurfaces: React.FC<{
     return () => { document.removeEventListener('pointerdown', onDown, true); document.removeEventListener('keydown', onKey, true); };
   }, [open]);
 
+  const press = (view: RightPanelView) => {
+    setOpen(false);
+    if (!computer || view === 'browser') { toggleSurface(view); return; }
+    if (view === 'terminal') { useRemoteStudio.getState().go({ kind: 'terminals' }); return; }
+    // Brought when it is used: the chats in terminals have this list too, and never another computer's files.
+    void import('../workspace/RemoteExplorer').then(({ useRemoteExplorerStore }) => { useRemoteExplorerStore.getState().show(computerId); toggleSurface('computers'); });
+  };
+  const isShown = (view: RightPanelView) => shown === (computer && view === 'editor' ? 'computers' : view);
   const named = shape === 'list' || (shape === 'button' && open);
   const list = (shape !== 'button' || open) && (
     <div className="chs-list" role="group" aria-label="Beside this chat">
@@ -110,15 +124,15 @@ export const ChatSurfaces: React.FC<{
           {changes?.branch && <span className="chs-where-branch" title={`Branch ${changes.branch}`}>{changes.branch}</span>}
         </div>
       )}
-      {SURFACES.filter((surface) => surface.view !== 'computers' || hasComputers).map(({ view, label, Icon, hint }) => {
+      {SURFACES.filter((surface) => (computer ? THERE.includes(surface.view) : surface.view !== 'computers' || hasComputers)).map(({ view, label, Icon, hint }) => {
         const noRepo = view === 'git' && (!folder || changes?.repo === false);
         const count = view === 'git' && changes?.repo ? changes.changed : 0;
         const title = noRepo ? (folder ? 'This folder is not a git repository' : 'This chat has no folder yet')
-          : count > 0 ? `${label}: ${count} ${count === 1 ? 'file differs' : 'files differ'} from the last commit` : `${label}: ${hint}`;
+          : count > 0 ? `${label}: ${count} ${count === 1 ? 'file differs' : 'files differ'} from the last commit` : `${label}: ${computer && view === 'terminal' ? `The terminals on ${computer}` : computer && view === 'editor' ? `The files on ${computer}` : hint}`;
         return (
-          <button key={view} type="button" className={`chs-row${shown === view ? ' is-on' : ''}`} data-surface={view}
-            aria-pressed={shown === view} aria-label={count > 0 ? `${label}, ${count} changed` : label} title={title} disabled={noRepo}
-            onClick={() => { toggleSurface(view); setOpen(false); }}>
+          <button key={view} type="button" className={`chs-row${isShown(view) ? ' is-on' : ''}`} data-surface={view}
+            aria-pressed={isShown(view)} aria-label={count > 0 ? `${label}, ${count} changed` : label} title={title} disabled={noRepo}
+            onClick={() => press(view)}>
             <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
             {named && <span className="chs-row-name">{label}</span>}
             {count > 0 && <span className="chs-row-count" aria-hidden="true">{count > 99 ? '99+' : count}</span>}

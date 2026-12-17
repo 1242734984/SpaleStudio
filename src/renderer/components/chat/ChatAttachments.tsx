@@ -2,12 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, FileText, Maximize2, X } from 'lucide-react';
 import { marked } from 'marked';
 import type { ChatAttachment, ChatItem } from '../../../shared/chat-types';
-import { api, type ChatDraftAttachment } from '../../stores/chat-store';
+import type { ChatApi, ChatDraftAttachment } from '../../stores/chat-store';
+import { useChatHost } from '../../lib/chat-host';
 import { ChatImagePreview } from './ChatImagePreview';
 
 let previewReads = 0;
 const previewQueue: Array<() => void> = [];
-function readPreview(threadId: string, attachmentId: string, wanted = () => true): Promise<{dataUrl?: string; text?: string}> {
+function readPreview(api: ChatApi, threadId: string, attachmentId: string, wanted = () => true): Promise<{dataUrl?: string; text?: string}> {
   return new Promise((resolve, reject) => {
     const run = () => {
       if (!wanted()) { reject(new Error('Preview no longer visible.')); drain(); return; }
@@ -29,6 +30,7 @@ export function withoutSvgSketches(text: string): string {
 }
 
 export function AttachmentCard({threadId,attachment,compact=false,message=false,onRemove}: {threadId:string;attachment:ChatDraftAttachment;compact?:boolean;message?:boolean;onRemove?:()=>void}) {
+  const { api, saveAttachment } = useChatHost();
   const [preview,setPreview] = useState<{dataUrl?:string;text?:string}>(()=>({dataUrl:attachment.previewUrl}));
   const [open,setOpen] = useState(false);
   const [error,setError] = useState('');
@@ -48,7 +50,7 @@ export function AttachmentCard({threadId,attachment,compact=false,message=false,
   const loadPreview = () => {
     if(pendingRead.current) return pendingRead.current;
     const current=generation.current;
-    const request=readPreview(threadId,attachment.id,()=>mounted.current && generation.current===current
+    const request=readPreview(api,threadId,attachment.id,()=>mounted.current && generation.current===current
       && (visibleNow.current || openNow.current || pendingShow.current===current))
       .finally(()=>{if(pendingRead.current===request)pendingRead.current=null;});
     pendingRead.current=request;
@@ -74,7 +76,7 @@ export function AttachmentCard({threadId,attachment,compact=false,message=false,
     setSaving(true);setError('');
     try {
       const path=await window.spalestudio.systemSaveFile({title:'Save attachment',defaultName:attachment.name});
-      if(path) await api('saveAttachment',{id:threadId,attachmentId:attachment.id,path});
+      if(path) await saveAttachment(threadId,attachment,path);
     } catch(e) {setError(errorText(e));} finally {setSaving(false);}
   };
   const show = async () => {
@@ -108,6 +110,7 @@ export function AttachmentCard({threadId,attachment,compact=false,message=false,
 }
 
 function LinkedFile({threadId,item,path}: {threadId:string;item:ChatItem;path:string}) {
+  const { api } = useChatHost();
   const [attachment,setAttachment]=useState<ChatAttachment|undefined>(()=>item.attachments?.find(a=>a.sourcePath===path));
   const [error,setError]=useState('');
   useEffect(() => {

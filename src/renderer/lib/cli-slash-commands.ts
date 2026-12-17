@@ -40,6 +40,12 @@ function take(answer: CliSlashCommandsAnswer | null | undefined): void {
 
 const reading = new Map<string, Promise<void>>();
 
+/** How the commands of another computer are asked for, by the name it is saved under. */
+const others = new Map<string, (cli: string, cwd: string) => Promise<CliSlashCommandsAnswer>>();
+export function slashCommandsOf(computer: string, ask: (cli: string, cwd: string) => Promise<CliSlashCommandsAnswer>): void { others.set(computer, ask); }
+/** The folder of a chat on another computer, so that its commands are never taken for those of the same folder here. */
+export const folderOn = (computer: string, cwd: string): string => (computer ? `//${computer}//${cwd}` : cwd);
+
 export function askCliSlashCommands(cli: string, cwd: string): void {
   void readCliSlashCommands(cli, cwd);
 }
@@ -59,7 +65,9 @@ export function readCliSlashCommands(cli: string, cwd: string): Promise<void> {
     try { window.spalestudio.onCliSlashCommands?.(take); } catch { }
   }
   asking.add(key);
-  const read = bridge(cli, bin, cwd).then(take, () => { }).finally(() => { asking.delete(key); reading.delete(key); });
+  const [, computer, there] = /^\/\/(.+?)\/\/(.*)$/.exec(cwd) ?? [];
+  const ask = computer ? others.get(computer)?.(cli, there).then(answer => ({ ...answer, cwd })) ?? Promise.resolve(null) : bridge(cli, bin, cwd);
+  const read = ask.then(take, () => { }).finally(() => { asking.delete(key); reading.delete(key); });
   reading.set(key, read);
   return read;
 }

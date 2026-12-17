@@ -11,7 +11,7 @@ export async function api(_op: string, _input: Record<string, unknown>): Promise
   throw new Error('SpaleChat is unavailable in this window.');
 }
 
-interface WebChatState {
+export interface WebChatState {
   threads: Record<string, undefined>;
   providers: never[];
   busy: Record<string, undefined>;

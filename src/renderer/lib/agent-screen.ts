@@ -60,11 +60,15 @@ export function statusSignal(data: string): { cli?: ScreenCli; ended?: true } | 
 
 /**
  * The window title Claude Code 2.1.341 sets, as seen on its real first screens: `Claude Code` as it starts, then
- * `✳ Claude Code` (a status mark, a space, its name), and an empty title as it leaves.
+ * `✳ Claude Code` (a status mark, a space, its name), and an empty title as it leaves. A conversation that was
+ * continued has its own name there from the first moment, never `Claude Code` (2.1.351 with `--resume`: `Three boats`,
+ * then `✳ Three boats`). Other programs may set a title like that too, so it is only `maybe`: Claude Code's own mode
+ * line on the screen (`readClaudeMode`) settles it.
  */
-export function claudeTitle(title: string): 'start' | 'running' | 'left' | null {
+export function claudeTitle(title: string): 'start' | 'running' | 'maybe' | 'left' | null {
   if (title === 'Claude Code') return 'start';
   if (/^[^\sA-Za-z0-9] Claude Code$/u.test(title)) return 'running';
+  if (/^[^\sA-Za-z0-9] \S/u.test(title)) return 'maybe';
   return title === '' ? 'left' : null;
 }
 
@@ -194,6 +198,33 @@ export function readClaudeEffort(rows: readonly string[], cols: number, fullscre
   return undefined;
 }
 
+/** What Claude Code's line over its input box says while it works: since when it has, and how many tokens it wrote. */
+export interface ScreenWork { seconds?: number; tokens?: string }
+
+const WORK_LINE = /^\s{0,3}[·✢✳✶✻✽*•◦]\s+(?:\S.{0,70}…|Working)\s*(?:\((.*?)\)?)?\s*$/u;
+const WORK_TIME = /^(?:(\d+)d\s*)?(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?$/;
+const WORK_TOKENS = /([\d.,]+\s?[kKmM]?) tokens?/;
+
+/**
+ * Claude Code's line while it works, the newest on the screen: `✻ Pondering… (12s · ↓ 1.2k tokens · esc to interrupt)`.
+ * On a narrow terminal it leaves the clock or the tokens out. SPX reads the same line (`remote/LiveScreen.kt`).
+ */
+export function readClaudeWork(rows: readonly string[]): ScreenWork | null {
+  for (let y = rows.length - 1; y >= 0; y--) {
+    const line = WORK_LINE.exec(rows[y].trimEnd());
+    if (!line) continue;
+    const work: ScreenWork = {};
+    for (const part of (line[1] ?? '').split(/[·•]/).map((one) => one.trim()).filter(Boolean)) {
+      const time = WORK_TIME.exec(part);
+      if (time && work.seconds === undefined) work.seconds = Number(time[1] ?? 0) * 86_400 + Number(time[2] ?? 0) * 3600 + Number(time[3] ?? 0) * 60 + Number(time[4] ?? 0);
+      const tokens = WORK_TOKENS.exec(part);
+      if (tokens && work.tokens === undefined) work.tokens = tokens[1].replace(/\s/g, '');
+    }
+    return work;
+  }
+  return null;
+}
+
 const CLAUDE_MODE_LINE = /^ {2}(?:⏸|⏵⏵) (manual mode|accept edits|auto mode|bypass permissions|plan mode) on(?: |$)/u;
 const CLAUDE_MODES: Record<string, ScreenMode> = {
   'manual mode': 'manual', 'accept edits': 'edits', 'auto mode': 'auto', 'bypass permissions': 'skip', 'plan mode': 'plan',
@@ -298,6 +329,8 @@ export interface AgentScreen {
   effort?: string;
   /** The permission mode the CLI shows (Claude Code's line under its input box), kept while that line shows something else. */
   mode?: ScreenMode;
+  /** What Claude Code says of its work while it works: since when (milliseconds), and the tokens it wrote. */
+  work?: { since?: number; tokens?: string };
   /** When what this says last changed (milliseconds, always rising): the larger `at`, the newer the statement. */
   at: number;
   /** When `model` was last read anew. Claude Code names its model once, at the start of a run; its effort hint changes later. */
@@ -322,8 +355,11 @@ function put(id: string, next: AgentScreen | null): void {
 /** The CLI started in a terminal is known while its run lasts, with whether its header may still be read. */
 interface Run { cli: ScreenCli; header: boolean }
 const runs = new Map<string, Run>();
+/** Terminals whose title may be a continued Claude Code's, until its screen says so. */
+const maybeClaude = new Set<string>();
 
 function begin(id: string, cli: ScreenCli, header: boolean): void {
+  maybeClaude.delete(id);
   runs.set(id, { cli, header });
   put(id, { cli, at: nextAt() });
 }
@@ -337,11 +373,26 @@ function said(id: string, cli: ScreenCli, says: ScreenSays, whole: boolean): voi
   if (model === had.model && effort === had.effort && mode === had.mode) return;
   const at = nextAt();
   const modelAt = model ? (model === had.model ? had.modelAt ?? had.at : at) : undefined;
-  put(id, { cli, ...(model ? { model, modelAt } : {}), ...(effort ? { effort } : {}), ...(mode ? { mode } : {}), at });
+  put(id, { cli, ...(model ? { model, modelAt } : {}), ...(effort ? { effort } : {}), ...(mode ? { mode } : {}), ...(had.work ? { work: had.work } : {}), at });
+}
+
+/** The clock on the screen is whole seconds, read now and then: one that says the same start stays as it is. */
+const SAME_START_MS = 2_500;
+function works(id: string, seen: ScreenWork | null): void {
+  const had = useAgentScreenStore.getState().byId[id];
+  if (!had || had.cli !== 'claude') return;
+  if (!seen) { if (had.work) { const { work: _over, ...rest } = had; put(id, rest); } return; }
+  const start = seen.seconds === undefined ? undefined : Date.now() - seen.seconds * 1000;
+  const anew = start !== undefined && had.work?.since !== undefined && start - had.work.since > SAME_START_MS;
+  const since = start === undefined ? had.work?.since : had.work?.since !== undefined && Math.abs(start - had.work.since) <= SAME_START_MS ? had.work.since : start;
+  const tokens = seen.tokens ?? (anew ? undefined : had.work?.tokens);
+  if (had.work && had.work.since === since && had.work.tokens === tokens) return;
+  put(id, { ...had, work: { ...(since === undefined ? {} : { since }), ...(tokens ? { tokens } : {}) } });
 }
 
 /** The agent in a terminal ended: what it said is forgotten, and the next CLI to start there is learned anew. */
 export function forgetAgentScreen(id: string): void {
+  maybeClaude.delete(id);
   runs.delete(id);
   if (id in useAgentScreenStore.getState().byId) put(id, null);
 }
@@ -373,7 +424,18 @@ function styledRow(term: Terminal, y: number): ScreenRow | null {
   return { text, styles };
 }
 
+/** A title like a continued Claude Code's, with Claude Code's mode line on the screen: it is Claude Code. */
+function settleMaybe(id: string, term: Terminal): void {
+  if (!maybeClaude.has(id)) return;
+  const buffer = term.buffer.active;
+  const screen: string[] = [];
+  for (let y = 0; y < term.rows; y++) screen.push(textOf(buffer.getLine(buffer.baseY + y)));
+  // Its header may have scrolled away, and the conversation shown again may hold another: none is taken.
+  if (readClaudeMode(screen, term.cols)) begin(id, 'claude', false);
+}
+
 function readScreen(id: string, term: Terminal): void {
+  settleMaybe(id, term);
   const run = runs.get(id);
   if (!run) return;
   const buffer = term.buffer.active;
@@ -396,17 +458,21 @@ function readScreen(id: string, term: Terminal): void {
     const effort = readClaudeEffort(screen, term.cols, buffer.type === 'alternate');
     const mode = readClaudeMode(screen, term.cols);
     if (header || effort || mode) said(id, 'claude', { ...header, ...(effort ? { effort } : {}), ...(mode ? { mode } : {}) }, false);
+    works(id, readClaudeWork(screen));
   }
 }
 
-/** Claude Code's mode alone, while its screen is still being drawn: one line of its own frame, or nothing. */
+/** Claude Code's mode and its work, while its screen is still being drawn: one line of its own frame each, or nothing. */
 function readMode(id: string, term: Terminal): void {
+  settleMaybe(id, term);
   if (runs.get(id)?.cli !== 'claude') return;
   const buffer = term.buffer.active;
   const screen: string[] = [];
   for (let y = 0; y < term.rows; y++) screen.push(textOf(buffer.getLine(buffer.baseY + y)));
   const mode = readClaudeMode(screen, term.cols);
   if (mode) said(id, 'claude', { mode }, false);
+  const work = readClaudeWork(screen);
+  if (work) works(id, work);
 }
 
 interface Watch { term: Terminal; dispose: () => void }
@@ -443,7 +509,7 @@ export function watchAgentScreen(id: string, term: Terminal, options?: { replayi
     try { readScreen(id, term); } catch { /* the view was disposed before it was unwatched */ }
   };
   const arm = () => {
-    if (!runs.has(id)) return;
+    if (!runs.has(id) && !maybeClaude.has(id)) return;
     due = Date.now() + SETTLE_MS;
     if (!timer) { unread = Date.now(); timer = setTimeout(fire, SETTLE_MS); }
   };
@@ -459,7 +525,9 @@ export function watchAgentScreen(id: string, term: Terminal, options?: { replayi
     const run = runs.get(id);
     // Joined late (`✳ Claude Code` with no start seen), its header may have scrolled away: none is taken.
     if ((seen === 'start' || seen === 'running') && run?.cli !== 'claude') begin(id, 'claude', seen === 'start');
+    else if (seen === 'maybe' && run?.cli !== 'claude') maybeClaude.add(id);
     else if (seen === 'left' && run?.cli === 'claude') forgetAgentScreen(id);
+    else maybeClaude.delete(id);
     arm();
   }));
   disposables.push(term.onWriteParsed(arm));

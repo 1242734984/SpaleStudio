@@ -1,7 +1,7 @@
 import { resolveChatPreferences, useChatPreferencesStore } from './chat-preferences';
 import { useDestinationStore } from '../stores/destination-store';
 import { useToastStore } from '../stores/toast-store';
-import { sortedChatThreads, useChatStore } from '../stores/chat-store';
+import { lastChatAgent, sortedChatThreads, useChatStore } from '../stores/chat-store';
 import { useFileExplorerStore } from '../stores/file-explorer-store';
 import { chatFolder } from './chat-folder';
 import { PARK_SPACE_SETUP_EVENT, useSpaceStageStore } from '../stores/space-stage-store';
@@ -23,21 +23,32 @@ export function openSpaleChat(threadId?: string): void {
   showChat();
 }
 
-export function openNewSpaleChat(): Promise<string | null> {
+/**
+ * A chat with nothing in it, in `folder` or where chats go. One that is there already is opened again: a press on
+ * "Chat" is not yet a chat, and each would otherwise leave an empty row behind.
+ */
+export function openNewSpaleChat(folder?: string): Promise<string | null> {
   const store = useChatStore.getState();
+  const blank = store.pendingCreation === null ? store.blankChat(folder) : null;
+  if (blank) { openSpaleChat(blank); return Promise.resolve(blank); }
   const selected = store.selectedId ? store.threads[store.selectedId] : undefined;
   const latest = sortedChatThreads(store.threads)[0];
-  const cwd = chatFolder() || useFileExplorerStore.getState().rootPath || selected?.cwd || latest?.cwd || '';
+  const cwd = folder || chatFolder() || useFileExplorerStore.getState().rootPath || selected?.cwd || latest?.cwd || '';
   const preferences = useChatPreferencesStore.getState().preferences;
-  const preferred = selected?.provider ?? latest?.provider;
+  const preferred = lastChatAgent(store.threads, folder, store.selectedId);
   const epoch = ++navigationEpoch;
   store.beginCreation(epoch);
   showChat();
   const task = creationQueue.catch(() => undefined).then(async () => {
     try {
       const current = useChatStore.getState();
+      const made = current.blankChat(folder);
+      if (made) {
+        if (epoch === navigationEpoch) current.finishCreation(epoch, made);
+        return made;
+      }
       const providers = current.providers.length ? current.providers : await current.loadProviders();
-      const config = resolveChatPreferences(preferences, providers, cwd, preferred);
+      const config = { ...resolveChatPreferences(preferences, providers, cwd, preferred), ...(folder ? { cwd: folder } : {}) };
       const created = await current.create(config);
       if (epoch === navigationEpoch && useDestinationStore.getState().open === 'chat' &&
           !useSpaceStageStore.getState().stage) useChatStore.getState().finishCreation(epoch,created.id);

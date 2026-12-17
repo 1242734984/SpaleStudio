@@ -1,4 +1,3 @@
-import { beginChatPreferenceChange, chatConfigForProvider, rememberChatPreferences, useChatPreferencesStore } from '../../lib/chat-preferences';
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Bot, CircleAlert, FolderOpen, Hammer, ListChecks, Paperclip, PencilRuler, Shield, X } from 'lucide-react';
 import { AGENT_CLI_BY_ID } from '../../../shared/agent-clis';
@@ -8,17 +7,17 @@ import { ChatComposer, ChipSelect, type ChipRow } from '../terminal/chat-compose
 import { EffortChip } from '../terminal/effort-dial';
 import { sameModel, savedEffort, useCliDefaults } from '../../lib/cli-defaults';
 import { draftByteLength, isAgentDraftCloseLocked, MAX_AGENT_DRAFT_BYTES, subscribeAgentDraftCloseLock } from '../terminal/agent-session-gui-drafts';
-import { chatCapable, chatDefaultConfig, chatProviderLabel, sortedChatThreads, useChatStore } from '../../stores/chat-store';
+import { chatCapable, chatProviderLabel, sortedChatThreads } from '../../stores/chat-store';
 import { useFileExplorerStore } from '../../stores/file-explorer-store';
-import { pickFolder } from '../common/FolderPicker';
-import { chatFolder, resolveChatFolder } from '../../lib/chat-folder';
+import { useChatHost } from '../../lib/chat-host';
+import { tokenCount } from './tool-runs';
 import { ChatUsage } from './ChatUsage';
 import { AgentSpeed } from './AgentSpeed';
 import { AccountChip } from './AccountChip';
 import { UsageLimitsChip } from './UsageLimits';
 import { HeldMessages } from './HeldMessages';
 import { ComposerMenu, type MenuFile } from './ComposerMenu';
-import { useSlashRows, type SlashAgent } from '../../lib/cli-slash-commands';
+import { folderOn, useSlashRows, type SlashAgent } from '../../lib/cli-slash-commands';
 import { detectComposerTrigger, mentionPath, planIsReady, promptHistory, replaceTrigger, stepPromptHistory, type ComposerRow, type PromptPosition } from './chat-assist';
 import { holdMessage, useHeldMessages } from '../../lib/held-messages';
 import { ChatTranscript } from './ChatTranscript';
@@ -38,7 +37,8 @@ const errorText = (error: unknown): string => (error instanceof Error ? error.me
 /** The CLIs whose own saved model and effort are read, so a conversation with nothing chosen names what it runs on. */
 const SAVES_DEFAULTS = new Set(['claude', 'codex', 'opencode']);
 
-let freshDraft = '';
+/** What was written for a chat that does not exist yet, per computer. */
+const freshDrafts = new Map<string, string>();
 const dismissedErrors = new Map<string, string>();
 
 export interface ChatPaneProps {
@@ -48,6 +48,9 @@ export interface ChatPaneProps {
 }
 
 export const ChatPane: React.FC<ChatPaneProps> = ({ threadId, onCreated, hero }) => {
+  const host = useChatHost();
+  const { store: useChatStore, folder: chatFolder, resolveFolder: resolveChatFolder, pickFolder } = host;
+  const { useChatPreferencesStore, beginChatPreferenceChange, rememberChatPreferences, chatConfigForProvider, preferredChatConfig } = host.preferences;
   const pendingCreation=useChatStore(s=>s.pendingCreation);
   const thread = useChatStore(s => (threadId ? s.threads[threadId] : undefined));
   const items = useChatStore(s => (threadId ? s.items[threadId] : undefined));
@@ -59,9 +62,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({ threadId, onCreated, hero })
   const pendingSend = useChatStore(s => threadId ? s.outgoing[threadId] : undefined);
   const providers = useChatStore(s => s.providers);
   const lastUsedProvider = useChatStore(s => sortedChatThreads(s.threads)[0]?.provider ?? null);
-  const rootPath = useFileExplorerStore(s => s.rootPath);
+  const rootHere = useFileExplorerStore(s => s.rootPath);
+  const rootPath = host.computer ? null : rootHere;
   const locked = useSyncExternalStore(subscribeAgentDraftCloseLock, isAgentDraftCloseLocked, isAgentDraftCloseLocked);
-  const [freshText, setFreshText] = useState(freshDraft);
+  const [freshText, setFreshText] = useState(() => freshDrafts.get(host.computerId) ?? '');
   const preferences = useChatPreferencesStore();
   const [freshError, setFreshError] = useState('');
   const [starting, setStarting] = useState(false);
@@ -89,7 +93,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({ threadId, onCreated, hero })
   const [, bump] = useState(0);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  useEffect(() => { freshDraft = freshText; }, [freshText]);
+  useEffect(() => { freshDrafts.set(host.computerId, freshText); }, [freshText, host.computerId]);
   useEffect(() => {
     const store = useChatStore.getState();
     store.wire();
@@ -99,13 +103,13 @@ export const ChatPane: React.FC<ChatPaneProps> = ({ threadId, onCreated, hero })
 
   const config: ChatThreadConfig = thread
     ? thread
-    : chatDefaultConfig(providers, chatFolder() || rootPath || '', lastUsedProvider);
+    : preferredChatConfig(providers, chatFolder() || rootPath || '', lastUsedProvider);
   const provider = providers.find(p => p.provider === config.provider);
   const providerLabel = provider?.label ?? chatProviderLabel(providers, config.provider);
   const models = provider?.models ?? [];
   // With nothing chosen the CLI runs on what it has saved itself, so that is what the chips name: never the first row of a list.
   // A conversation on an account of its own has that account's saved defaults: its scope is the one it is started in.
-  const saved = useCliDefaults(SAVES_DEFAULTS.has(config.provider) ? config.provider : '', config.cwd ?? '', false, { scope: threadId ? `chat:${threadId}` : undefined });
+  const saved = useCliDefaults(SAVES_DEFAULTS.has(config.provider) ? config.provider : '', config.cwd ?? '', false, { scope: threadId ? `chat:${threadId}` : undefined, computer: host.computerId || undefined });
   const savedModel = saved?.model ? models.find(m => m.id === saved.model) ?? models.find(m => sameModel(m.id, saved.model ?? '')) : undefined;
   // A saved model the list does not hold is still the one the CLI starts on: it is named as it is, not replaced by the list's own default.
   const defaultModel: ChatModelChoice | undefined = savedModel
@@ -223,7 +227,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({ threadId, onCreated, hero })
           id = created.id;
           store.setDraft(id, freshText);
           await store.persistDraft(id);
-          freshDraft = '';
+          freshDrafts.delete(host.computerId);
           if (mounted.current && visibleThread.current === threadId) { setFreshText(''); onCreated?.(id); store.select(id); }
         }
         await store.stageFiles(id, files, paths);
@@ -278,7 +282,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({ threadId, onCreated, hero })
     window.requestAnimationFrame(() => { composerInput.current?.focus(); composerInput.current?.setSelectionRange(position, position); });
   };
   const openChip = (label: string) => surfaceNode.current?.querySelector<HTMLButtonElement>(`.asg-composer .asg-chip[aria-label="${CSS.escape(tr(label))}"]:not(:disabled)`)?.click();
-  const slashAgents = useMemo<SlashAgent[]>(() => (config.provider === 'claude' ? [{ cli: 'claude', cwd: config.cwd || '', local: true }] : []), [config.provider, config.cwd]);
+  const slashAgents = useMemo<SlashAgent[]>(() => (config.provider === 'claude' ? [{ cli: 'claude', cwd: folderOn(host.computer, config.cwd || ''), local: true }] : []), [config.provider, config.cwd, host.computer]);
   const cliCommands = useSlashRows(slashAgents, text.startsWith('/'), 'chat');
   const commands: ComposerRow[] = [
     ...(configLocked ? [] : [
@@ -377,7 +381,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({ threadId, onCreated, hero })
       if (!cwd) return;
       const created = await store.create({ ...config, cwd });
       store.setDraft(created.id, text);
-      freshDraft = '';
+      freshDrafts.delete(host.computerId);
       if (mounted.current) setFreshText('');
       onCreated?.(created.id);
       store.select(created.id);
@@ -397,6 +401,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({ threadId, onCreated, hero })
     if (storeError) useChatStore.getState().dismissError(threadId);
     else if (thread?.lastError) { dismissedErrors.set(threadId, thread.lastError); bump(n => n + 1); }
   };
+  const wrote = useChatStore(s => (threadId ? s.turnTokens[threadId] : undefined));
+  const work = useMemo(() => (wrote ? { tokens: tokenCount(wrote) } : undefined), [wrote]);
   const conflict = !!draft?.error && /Reload the saved draft|another window/i.test(draft.error);
   const composer = <>
     {preferences.error && <p className="chat-composer-note chat-composer-note--error" role="alert">{preferences.error}</p>}
@@ -407,7 +413,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({ threadId, onCreated, hero })
     {tooLong && !draft?.error && <p className="chat-composer-note chat-composer-note--error" role="alert">A message is at most 16 KiB. Shorten it before sending.</p>}
     <HeldMessages queue={held} />
     {planReady && <div className="chat-status-line"><ListChecks size={13} aria-hidden="true" /><span>Plan ready</span><span aria-hidden="true">·</span><button type="button" onClick={() => { void implementPlan(); }}>Implement</button></div>}
-    <ComposerMenu trigger={trigger} commands={commands} root={config.cwd || ''} onCommand={runCommand} onFile={mentionFile} keys={menuKeys} onDismiss={() => setDismissedMenu(menuKey)} />
+    <ComposerMenu trigger={trigger} commands={commands} root={config.cwd || ''} find={host.findFiles} onCommand={runCommand} onFile={mentionFile} keys={menuKeys} onDismiss={() => setDismissedMenu(menuKey)} />
     <ChatComposer value={pendingSend || busy === 'send' ? '' : text} onChange={onChange} onSend={() => { void send(); }} onStop={running ? stop : undefined}
       placeholder={running ? 'Working. A message now waits for its turn.' : 'Ask anything…'}
       readOnly={locked || !!pendingSend || busy === 'send'} sendDisabled={!canSend && !canHold} stopDisabled={locked || busy === 'cancel'} sending={starting || busy === 'send'}
@@ -418,7 +424,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({ threadId, onCreated, hero })
       onPaste={event => { const files = Array.from(event.clipboardData.files); if(files.length) {event.preventDefault(); void addFiles(files);} }}
       controls={controls} status={<AccountChip cli={config.provider} scope={threadId ? `chat:${threadId}` : undefined} where={threadId ? 'chat' : undefined} iconOnly />} ariaLabel={threadId ? 'Message' : 'First message'} autoFocus
       inputRef={composerInput} onInputKeyDown={composerKey} onCaret={setCaret} />
-    <div className="chat-meta"><span className="chat-meta-start"><UsageLimitsChip cli={config.provider} scope={threadId ? `chat:${threadId}` : undefined} busy={running} /></span>{thread && <AgentSpeed cli={config.provider} nativeId={thread.nativeSessionId} rootPath={config.cwd || rootPath || ''} busy={running} />}<ChatUsage key={threadId ?? 'new'} thread={thread} /></div>
+    <div className="chat-meta"><span className="chat-meta-start"><UsageLimitsChip cli={config.provider} scope={threadId ? `chat:${threadId}` : undefined} busy={running} /></span>{thread && !host.computer && <AgentSpeed cli={config.provider} nativeId={thread.nativeSessionId} rootPath={config.cwd || rootPath || ''} busy={running} />}<ChatUsage key={threadId ?? 'new'} thread={thread} /></div>
   </>;
 
   const surface = `chat-surface asg${loading ? ' chat-surface--loading' : draftState ? ' chat-surface--draft' : ''}`;
@@ -454,7 +460,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({ threadId, onCreated, hero })
           : <div className="chat-thread-layout">
             <ChatTranscript threadId={threadId ?? undefined} items={items ?? []} pending={pendingSend} status={thread?.status ?? 'idle'} moreItems={moreItems}
               onLoadOlder={() => { if (threadId) void useChatStore.getState().loadOlder(threadId); }}
-              onApprove={(requestId, decision) => { if (threadId) void useChatStore.getState().approve(threadId, requestId, decision); }} onQuote={quote} />
+              onApprove={(requestId, decision) => { if (threadId) void useChatStore.getState().approve(threadId, requestId, decision); }} onQuote={quote}
+              receipts="answered" work={work} onInterrupt={locked || busy === 'cancel' ? undefined : stop} />
             <div className="chat-thread-layout__composer">{composer}</div>
           </div>}
     </section>

@@ -101,7 +101,7 @@ export function terminalCompositionKey(sessions: readonly TerminalSession[]): st
   return JSON.stringify(sessions.filter(s => !s.background || s.workspaceParked).map(s => [
     s.id, s.workspaceId, !!s.background, s.name, s.cwd, s.shell,
     s.resumeCliId ? 'agent' : s.type, s.resumeCliId || s.cliId,
-    s.agentId, s.agentAvatar, s.conversationId, !!s.autoAccept, s.permission ?? '', s.historyKey, s.archiveId,
+    s.agentId, s.agentAvatar, s.conversationId, !!s.autoAccept, s.permission ?? '', !!s.modeRead, s.historyKey, s.archiveId,
     s.ssh ?? null, s.sshTyped ?? null,
   ]));
 }
@@ -129,6 +129,7 @@ export function buildTerminalConfigs(sessions: TerminalSession[]): SpvTerminalCo
         conversationId: s.conversationId,
         autoAccept: s.autoAccept || undefined,
         permission: s.permission || undefined,
+        modeRead: s.modeRead || undefined,
         guiMode: s.guiMode || undefined,
         chatDeck: s.chatDeck,
         ssh: s.ssh,

@@ -45,7 +45,7 @@ f.session=(id,cliId,archiveId,historyKey)=>({id,type:'agent',name:'Agent '+id,cw
 f.mount=(id,session,visible=true)=>{let host=document.getElementById('tile-'+id);
  if(!host){host=document.createElement('div');host.id='tile-'+id;host.style.cssText='height:360px;position:relative;display:flex';document.getElementById('root').append(host);f.roots[id]=createRoot(host);}
  f.roots[id].render(React.createElement(React.StrictMode,null,React.createElement(TileChat,{session,visible,asking:false,
-  onSend:async text=>{f.sends.push({id,text});},onInterrupt:()=>{},onShowTerminal:()=>{}})));return true;};
+  onSend:async text=>{f.sends.push({id,text});if(f.heldSend){await f.heldSend;}},onInterrupt:()=>{f.interrupts=(f.interrupts||0)+1;},onShowTerminal:()=>{}})));return true;};
 f.unmount=id=>{f.roots[id]?.unmount();delete f.roots[id];document.getElementById('tile-'+id)?.remove();return true;};
 f.text=id=>document.getElementById('tile-'+id)?.textContent??'';
 f.count=(id,text)=>f.text(id).split(text).length-1;
@@ -101,6 +101,14 @@ async function check(name, expression) {
   if (value === true) { results.checks.push(name); console.log('PASS ' + name); return; }
   results.failures.push({ name, value });
   console.log('FAIL ' + name + ' [' + JSON.stringify(value) + ']');
+}
+/** A picture of what the check looks at, kept when the check was given a folder. */
+async function picture(name) {
+  if (!artifactArg) return;
+  const box = await client.evaluate(`(()=>{const e=document.getElementById('tile-s1');e.style.height='560px';e.scrollIntoView();const r=e.getBoundingClientRect();return{x:r.x+scrollX,y:r.y+scrollY,width:r.width,height:r.height};})()`);
+  await delay(250);
+  const shot = await client.call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { ...box, scale: 1.5 } });
+  fs.writeFileSync(path.join(artifact, name), Buffer.from(shot.data, 'base64'));
 }
 const hook = (agentId, event) => client.evaluate('__fixture.hook(' + JSON.stringify(agentId) + ',' + JSON.stringify(event) + ')');
 const shows = (tile, text) => `__fixture.text(${JSON.stringify(tile)}).includes(${JSON.stringify(text)})`;
@@ -268,6 +276,48 @@ async function main() {
     `${shows('t9', 'git status --short')}&&${never('t9', 'T9_OUTPUT_BODY', 'workdir')}&&document.querySelectorAll('#tile-t9 .chat-work-entry').length===1`);
   await client.evaluate(`document.querySelector('#tile-t9 .chat-work-entry button').click();true`);
   await check('Opening the row shows the output', String(await settle(shows('t9', 'T9_OUTPUT_BODY'), 1000)));
+
+  // A message of the person's, from the press to the agent's own conversation, and what the agent does meanwhile.
+  await client.evaluate(`(async()=>{__fixture.bindings['arch-s1']={terminal:'s1',provider:'claude',native:'conv-s1'};
+    __fixture.conversations['conv-s1']=[{id:'s1-u',role:'user',text:'S1_FIRST'},{id:'s1-a',role:'assistant',text:'I look at how the sidebar keeps its list.'},
+      {id:'s1-c',role:'tool',text:'Tool: Bash\\n{"command":"cd D:/fixture && rg forgetChat","description":"Find who removes a chat"}',callId:'c1'},{id:'s1-o',role:'tool',text:'S1_OUT',callId:'c1'},
+      {id:'s1-r',role:'tool',text:'Tool: Read\\n{"file_path":"src/a.ts"}',callId:'c2'},{id:'s1-ro',role:'tool',text:'x',callId:'c2'},
+      {id:'s1-a2',role:'assistant',text:'Found it. Now the tests.'},
+      {id:'s1-t',role:'tool',text:'Tool: Bash\\n{"command":"npm test","description":"Run the tests"}',callId:'c3'}];
+    const {useAgentScreenStore}=await import('/lib/agent-screen.ts');
+    useAgentScreenStore.setState(s=>({byId:{...s.byId,s1:{cli:'claude',at:1,work:{since:Date.now()-75000,tokens:'1.2k'}}}}));
+    return __fixture.mount('s1',__fixture.session('s1','claude','arch-s1','key-s1'));})()`);
+  await settle(shows('s1', 'Found it'));
+  await hook('s1.g1', { hook_event_name: 'UserPromptSubmit', session_id: 'conv-s1', prompt: 'S1_FIRST', cli: 'claude', agent: 'claude', spale_archive_id: 'arch-s1' });
+  const bar = `document.querySelector('#tile-s1 .chat-working-row')`;
+  await settle(`!!${bar}`);
+  await check('Tools used one after another are one line, and a step goes by what the agent called it',
+    `document.querySelector('#tile-s1 .chat-work-group__toggle strong').textContent==='Ran 1 command, read 1 file'&&${shows('s1', 'Run the tests')}&&${never('s1', 'cd D:/fixture')}`);
+  await check('The bar over the message box says what runs now, since when, and the tokens on the agent\'s own screen',
+    `${bar}.querySelector('b').textContent==='Run the tests'&&/^1m 1\\ds$/.test(${bar}.querySelector('time').textContent)&&${bar}.querySelector('.chat-working-row__tokens').textContent==='1.2k tokens'`);
+  await client.evaluate(`${bar}.querySelector('button').click();true`);
+  await check('Interrupt in it stops the agent', `__fixture.interrupts===1`);
+  const state = `(document.querySelector('#tile-s1 .chat-message-state')?.textContent??'')`;
+  await check('A message the agent took is read', `${state}==='Read'&&document.querySelectorAll('#tile-s1 .chat-message-state').length===1`);
+  await client.evaluate(`__fixture.heldSend=new Promise(r=>__fixture.letSend=r);document.querySelector('#tile-s1 textarea').focus();true`);
+  await client.call('Input.insertText', { text: 'S1_SECOND' });
+  for (const type of ['keyDown', 'keyUp']) await client.call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+  await settle(shows('s1', 'Not sent yet'));
+  await check('A message for a working agent waits, says so, and can be sent now or taken back',
+    `${state}!==''&&${shows('s1', 'Not sent yet, waits for the agent')}&&[...document.querySelectorAll('#tile-s1 .held-action')].map(b=>b.textContent).join('|')==='Send now|Undo'&&!__fixture.sends.some(s=>s.id==='s1')`);
+  await picture('tile-held.png');
+  await client.evaluate(`document.querySelector('#tile-s1 .held-action').click();true`);
+  await settle(`__fixture.sends.some(s=>s.id==='s1')`);
+  await check('On its way it says Sending', String(await settle(`${state}==='Sending…'`, 1500)));
+  await client.evaluate(`__fixture.letSend();__fixture.heldSend=null;true`);
+  await check('With the agent, but not taken yet, it says so', String(await settle(`${state}==='Sent, not read yet'&&!!${bar}`, 1500)));
+  await picture('tile-sent.png');
+  await client.evaluate(`__fixture.conversations['conv-s1'].push({id:'s1-o3',role:'tool',text:'ok',callId:'c3'},{id:'s1-u2',role:'user',text:'S1_SECOND'});true`);
+  await check('And once it stands in the agent\'s own conversation it is read, and there once',
+    String(await settle(`${state}==='Read'&&__fixture.count('s1','S1_SECOND')===1`, 4000)));
+  await hook('s1.g1', { hook_event_name: 'Stop', session_id: 'conv-s1', cli: 'claude', agent: 'claude', spale_archive_id: 'arch-s1' });
+  await check('The bar goes when the turn is over', String(await settle(`!${bar}`, 2500)));
+  await client.evaluate(`__fixture.unmount('s1');true`);
 
   await client.evaluate(`(async()=>{const {withHandoff}=await import('/components/terminal/tile-handoff-format.ts');
     __fixture.bindings['arch-h1']={terminal:'h1',provider:'codex',native:'conv-h1'};

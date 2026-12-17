@@ -5,17 +5,18 @@ import { chatThreadStatusText, type ChatThreadSummary } from '../../../shared/ch
 import { ContextMenu } from '../common/ContextMenu';
 import { KindMark } from '../layout/home-marks';
 import { OpenMark, openMarkKind } from '../layout/open-marks';
-import { api, chatDefaultConfig, chatProviderLabel, sortedChatThreads, useChatStore } from '../../stores/chat-store';
-import { useFileExplorerStore } from '../../stores/file-explorer-store';
+import { api, chatProviderLabel, useChatStore, useListedChats } from '../../stores/chat-store';
 import { useToastStore } from '../../stores/toast-store';
-import { openSpaleChat } from '../../lib/open-spale-chat';
+import { openNewSpaleChat, openSpaleChat } from '../../lib/open-spale-chat';
 import { resolveChatFolder } from '../../lib/chat-folder';
+import { useFileExplorerStore } from '../../stores/file-explorer-store';
 import { SidebarBulkActionButton } from '../layout/SidebarBulkActionButton';
 import { captureChatDeletionTargets, deleteCapturedChats } from '../../lib/bulk-chat-delete';
 import { useProjectStore } from '../../stores/project-store';
 import { useDestinationStore } from '../../stores/destination-store';
 import { useThreadMarks, watchChatThreadMarks } from '../../lib/chat-thread-marks';
-import { openThere, type ShownComputer } from '../../lib/other-spaces';
+import { forgetChat, keptComputer, openThere, type ShownComputer } from '../../lib/other-spaces';
+import { remoteChatHost } from '../../lib/remote-chat-host';
 import { useRemoteStudio } from '../../stores/remote-studio-store';
 import { ComputerMark, useFolded } from '../layout/SidebarComputers';
 import type { OtherChat } from '../../../shared/types';
@@ -47,7 +48,7 @@ const ChatsOf: React.FC<{ name: string; count: number; state?: ShownComputer['st
   </div>
 );
 
-const ChatThere: React.FC<{ computer: ShownComputer; chat: OtherChat; label: string; now: number; selected: boolean }> = ({ computer, chat, label, now, selected }) => {
+const ChatThere: React.FC<{ computer: ShownComputer; chat: OtherChat; label: string; now: number; selected: boolean; busy: boolean; onDelete: () => void }> = ({ computer, chat, label, now, selected, busy, onDelete }) => {
   const thread = { status: chat.status ?? 'idle', hasContent: true, updatedAt: chat.updatedAt ?? now } as ChatThreadSummary;
   const working = isActive(thread);
   const status = chat.updatedAt === null && !working ? '' : chatThreadStatusText(thread, now);
@@ -55,7 +56,8 @@ const ChatThere: React.FC<{ computer: ShownComputer; chat: OtherChat; label: str
     <div className="sb-chat-entry">
       <button type="button" className={`sb-chat-row${selected ? ' is-selected' : ''}`} aria-current={selected ? 'true' : undefined}
         aria-label={`${chat.title}, ${label}, on ${computer.name}${status ? `, ${status}` : ''}`} title={`${chat.title}\nOn ${computer.name}`}
-        onClick={() => void openThere(computer, null, { kind: 'chat', id: chat.id })}>
+        onClick={() => void openThere(computer, null, { kind: 'chat', id: chat.id })}
+        onKeyDown={(event) => { if (event.key === 'Delete') { event.preventDefault(); onDelete(); } }}>
         <span className="sb-chat-mark" aria-hidden="true"><OpenMark kind={openMarkKind(chat.provider)} size={15} /></span>
         <span className="sb-chat-body">
           <span className="sb-chat-line">
@@ -65,18 +67,18 @@ const ChatThere: React.FC<{ computer: ShownComputer; chat: OtherChat; label: str
           <span className="sb-chat-meta">{label}</span>
         </span>
       </button>
+      <button type="button" className="sb-chat-delete" aria-label={'Delete ' + chat.title} title="Delete chat" disabled={busy} onClick={onDelete}><Trash2 size={11} aria-hidden="true" /></button>
     </div>
   );
 };
 
 export const SidebarChats: React.FC<{ collapsed: boolean; computers?: readonly ShownComputer[] }> = ({ collapsed, computers = NO_COMPUTERS }) => {
   const threads = useChatStore(s => s.threads);
+  const rows = useListedChats(useChatStore);
   const selectedId = useChatStore(s => s.selectedId);
   const chatVisible = useDestinationStore(s => s.open === 'chat');
   const providers = useChatStore(s => s.providers);
-  const rootPath = useFileExplorerStore(s => s.rootPath);
   const unseen = useThreadMarks(s => s.unseen);
-  const rows = useMemo(() => sortedChatThreads(threads), [threads]);
   const active = useMemo(() => rows.filter(isActive).length, [rows]);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
@@ -112,20 +114,13 @@ export const SidebarChats: React.FC<{ collapsed: boolean; computers?: readonly S
   const newChat = useCallback(async () => {
     if (creating) return;
     setCreating(true);
+    useRemoteStudio.getState().close();
     try {
-      const store = useChatStore.getState();
-      const list = store.providers.length ? store.providers : await store.loadProviders();
-      const last = sortedChatThreads(store.threads)[0]?.provider ?? null;
-      const folder = await resolveChatFolder(rootPath);
-      if (!folder) return;
-      const created = await store.create(chatDefaultConfig(list, folder, last));
-      openSpaleChat(created.id);
-    } catch (error) {
-      useToastStore.getState().addToast('error', `New chat: ${errorText(error)}`);
-    } finally {
-      setCreating(false);
-    }
-  }, [creating, rootPath]);
+      // The first chat asks where chats go; an empty one that is there already is only opened again.
+      const folder = useChatStore.getState().blankChat() || await resolveChatFolder(useFileExplorerStore.getState().rootPath);
+      if (folder) await openNewSpaleChat();
+    } finally { setCreating(false); }
+  }, [creating]);
 
   const deleteChats = useCallback(async (thread?: ChatThreadSummary) => {
     if (deletingRef.current || useProjectStore.getState().isSwitchingProject) return;
@@ -169,6 +164,24 @@ export const SidebarChats: React.FC<{ collapsed: boolean; computers?: readonly S
     }
   }, []);
   const remove = useCallback((thread: ChatThreadSummary) => deleteChats(thread), [deleteChats]);
+
+  const deleteThere = useCallback(async (computer: ShownComputer, chat: OtherChat) => {
+    if (deletingRef.current) return;
+    deletingRef.current = true;
+    setDeleting(true);
+    try {
+      const saved = await keptComputer(computer);
+      if (!saved || !await confirmChatDeletion('Delete chat', `Delete "${chat.title}" on ${computer.name}? Its agent process will stop. The conversation, message history and attachments stored by SpaleStudio there will be permanently deleted. This cannot be undone.`, 'Delete')) return;
+      const { store } = remoteChatHost(saved);
+      if (await store.getState().remove(chat.id)) forgetChat(computer.id, chat.id);
+      else useToastStore.getState().addToast('error', store.getState().errors[chat.id] || `The chat on ${computer.name} could not be deleted.`);
+    } catch (error) {
+      useToastStore.getState().addToast('error', errorText(error));
+    } finally {
+      deletingRef.current = false;
+      setDeleting(false);
+    }
+  }, []);
 
   const beginRename = useCallback((thread: ChatThreadSummary) => setRenaming({ id: thread.id, value: thread.title }), []);
   const commitRename = useCallback(() => {
@@ -295,7 +308,8 @@ export const SidebarChats: React.FC<{ collapsed: boolean; computers?: readonly S
                   onClick={() => void openThere(computer, null, { kind: 'new', what: 'chat' })}><Plus size={13} /></button>
               </ChatsOf>
               {open && chats.map((chat) => (
-                <ChatThere key={chat.id} computer={computer} chat={chat} label={chatProviderLabel(providers, chat.provider ?? '')} now={now} selected={onPage === `${computer.id} ${chat.id}`} />
+                <ChatThere key={chat.id} computer={computer} chat={chat} label={chatProviderLabel(providers, chat.provider ?? '')} now={now} selected={onPage === `${computer.id} ${chat.id}`}
+                  busy={deleting} onDelete={() => { void deleteThere(computer, chat); }} />
               ))}
             </React.Fragment>
           );

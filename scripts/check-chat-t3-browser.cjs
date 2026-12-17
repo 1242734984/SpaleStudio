@@ -80,7 +80,7 @@ createRoot(document.getElementById('pane')).render(React.createElement(Pane));
 createRoot(document.getElementById('chats')).render(React.createElement(SidebarChats,{collapsed:false}));
 f.ready=true;
 </script></body></html>`;
-const openStub = "import {useChatStore} from '../stores/chat-store';export function openSpaleChat(id){if(id!==undefined)useChatStore.getState().select(id);}export async function closeSpaleChat(){return true;}";
+const openStub = require('./fixture-browser.cjs').openNewChatStub('D:/fixture/project') + "import {useChatStore} from '../stores/chat-store';export function openSpaleChat(id){if(id!==undefined)useChatStore.getState().select(id);}export async function closeSpaleChat(){return true;}";
 const explorerStub = "const state={rootPath:'D:/fixture/project'};const hook=sel=>sel?sel(state):state;hook.getState=()=>state;hook.subscribe=()=>()=>{};export const useFileExplorerStore=hook;";
 
 const results = { at: new Date().toISOString(), checks: [], errors: [] };

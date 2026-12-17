@@ -112,7 +112,9 @@ const THREAD_COLS: &str = "t.id,t.provider,t.cwd,t.title,t.model,t.effort,t.mode
   (SELECT u.id FROM turns u WHERE u.thread=t.id AND u.status='running' ORDER BY u.started_at DESC LIMIT 1) AS active_turn,
   (SELECT count(*) FROM items i WHERE i.thread=t.id AND i.kind='approval' AND i.approval IS NOT NULL
      AND json_extract(i.approval,'$.decision') IS NULL) AS pending,
-  t.project";
+  t.project,
+  NOT (t.title_custom<>0 OR length(coalesce(t.draft,x''))>0 OR EXISTS(SELECT 1 FROM items i WHERE i.thread=t.id)
+    OR EXISTS(SELECT 1 FROM chat_attachments a WHERE a.thread=t.id)) AS blank";
 
 fn thread_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChatThreadSummary> {
     let mode: String = r.get(6)?;
@@ -142,6 +144,7 @@ fn thread_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChatThreadSummary> {
         active_turn_id: r.get(17)?,
         pending_approvals: r.get(18)?,
         project_id: r.get(19)?,
+        blank: r.get::<_, i64>(20)? != 0,
     })
 }
 
@@ -289,7 +292,7 @@ pub fn list_in_project_at(path: &Path, cwd: Option<&str>, limit: usize, before: 
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![before.0, before.1, cwd, (limit + 1) as i64, project], |r| {
-            Ok((thread_row(r)?, r.get::<_, i64>(20)?))
+            Ok((thread_row(r)?, r.get::<_, i64>(21)?))
         })
         .map_err(|e| e.to_string())?;
     let mut threads = Vec::new();
@@ -334,6 +337,7 @@ pub fn get_at(path: &Path, id: &str, limit: usize, before: Option<i64>) -> Resul
         .query_row("SELECT draft,draft_rev FROM threads WHERE id=?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)))
         .map_err(|e| e.to_string())?;
     let draft = sealed
+        .filter(|bytes| !bytes.is_empty())
         .and_then(|bytes| crate::session_history::unprotect_draft(&bytes))
         .unwrap_or_default();
     let mut thread = serde_json::to_value(&summary).map_err(|e| e.to_string())?;
@@ -1248,6 +1252,29 @@ mod tests {
         assert_eq!(s.native_session_id.as_deref(), Some("sess-123"));
         assert_eq!(usage_at(&path, "t").unwrap(), s.usage);
         assert_eq!(s.usage.output_tokens, 5);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn a_chat_is_blank_until_something_of_the_persons_is_in_it() {
+        let (path, root) = scratch();
+        let blank = |id: &str| {
+            let listed = list_at(&path, None, 50, None).unwrap();
+            let row = listed["threads"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap().clone();
+            assert_eq!(row["blank"], summary_at(&path, id).unwrap().blank);
+            row["blank"].as_bool().unwrap()
+        };
+        for id in ["text", "said", "named"] { create_at(&path, id, &cfg("claude", "D:/p"), None, 1).unwrap(); assert!(blank(id)); }
+        create_at(&path, "titled", &cfg("claude", "D:/p"), Some("Mine"), 1).unwrap();
+        assert!(!blank("titled"));
+        set_draft_at(&path, "text", b"sealed", 0).unwrap();
+        assert!(!blank("text"));
+        set_draft_at(&path, "text", b"", 1).unwrap();
+        assert!(blank("text"), "a draft taken out again leaves nothing");
+        upsert_item_at(&path, "said", &ChatItem::new("i", ChatItemKind::User, "hi"), 2).unwrap();
+        assert!(!blank("said"));
+        rename_at(&path, "named", "Plans", 3).unwrap();
+        assert!(!blank("named"));
         cleanup(&root);
     }
 

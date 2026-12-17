@@ -11,8 +11,6 @@ const providerId = (v: unknown): v is string => typeof v === 'string' && /^[a-z0
 const token = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max && !/[\s\x00-\x1f\x7f]/.test(v);
 const folder = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 4096 && !/[\x00-\x1f\x7f]/.test(v);
 const STORAGE_KEY = 'spalestudio.chat-preferences.v1';
-let order = 0;
-const applied = new Map<string, number>();
 
 export function parseChatPreferences(value: unknown): ChatPreferences {
   if (!value || typeof value !== 'object') return empty();
@@ -35,22 +33,6 @@ export function parseChatPreferences(value: unknown): ChatPreferences {
   return result;
 }
 
-function storedPreferences(): ChatPreferences {
-  try { return parseChatPreferences(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')); } catch { return empty(); }
-}
-
-export const useChatPreferencesStore = create<{ preferences: ChatPreferences; error: string }>(() => ({
-  preferences: storedPreferences(), error: '',
-}));
-
-export function beginChatPreferenceChange(): ChatPreferenceChange {
-  return { order: ++order };
-}
-export function chatPreferenceOrder(): number { return order; }
-export function isLatestChatPreferenceChange(change: ChatPreferenceChange): boolean {
-  return change.order === order;
-}
-
 export function resolveChatPreferences(preferences: ChatPreferences, providers: readonly ChatProviderCapabilities[], cwd: string, preferred?: string | null, exactProvider?: string): ChatThreadConfig {
   const capable = providers.filter(p => p.installed && p.modes.length > 0);
   const desired = exactProvider ?? preferences.provider ?? preferred;
@@ -67,45 +49,76 @@ export function resolveChatPreferences(preferences: ChatPreferences, providers: 
     plan: !!saved.plan && !!provider?.supportsPlan };
 }
 
-export function preferredChatConfig(providers: readonly ChatProviderCapabilities[], cwd: string, preferred?: string | null): ChatThreadConfig {
-  return resolveChatPreferences(useChatPreferencesStore.getState().preferences, providers, cwd, preferred);
-}
-export function chatConfigForProvider(providers: readonly ChatProviderCapabilities[], provider: string, cwd: string): ChatThreadConfig {
-  return resolveChatPreferences(useChatPreferencesStore.getState().preferences, providers, cwd, provider, provider);
-}
-
-export function rememberChatPreferences(provider: string, patch: ChatPreferencePatch, providers: readonly ChatProviderCapabilities[], change = beginChatPreferenceChange()): void {
-  const state = useChatPreferencesStore.getState();
-  const cap = providers.find(p => p.provider === provider && p.installed && p.modes.length > 0);
-  const current = state.preferences;
-  const next: ChatPreferences = { ...current, providers: { ...current.providers } };
-  const row = { ...current.providers[provider] };
-  let changed = false;
-  const apply = (key: string, write: () => void) => {
-    if ((applied.get(key) ?? -1) > change.order) return;
-    applied.set(key, change.order); write(); changed = true;
-  };
-  if (cap) {
-    apply('provider', () => { next.provider = provider; });
-    if (patch.model === null || (token(patch.model, 256) && cap.models.some(m => m.id === patch.model))) {
-      apply(provider + ':model', () => { row.model = patch.model; });
-    }
-    const model = row.model ? cap.models.find(m => m.id === row.model) : cap.models.find(m => m.isDefault) ?? cap.models[0];
-    if (patch.effort === null || (token(patch.effort, 64) && model?.efforts.some(e => e.id === patch.effort))) {
-      apply(provider + ':effort', () => { row.effort = patch.effort; });
-    }
-    if (patch.mode && cap.modes.includes(patch.mode)) apply(provider + ':mode', () => { row.mode = patch.mode; });
-    if (typeof patch.plan === 'boolean' && (!patch.plan || cap.supportsPlan)) apply(provider + ':plan', () => { row.plan = patch.plan; });
-    next.providers[provider] = row;
+/** What a person last chose for a new chat, kept under one key: each computer whose chats are used here has its own. */
+export function createChatPreferences(storageKey: string) {
+  let order = 0;
+  const applied = new Map<string, number>();
+  function storedPreferences(): ChatPreferences {
+    try { return parseChatPreferences(JSON.parse(localStorage.getItem(storageKey) ?? 'null')); } catch { return empty(); }
   }
-  if (folder(patch.cwd)) apply('folder', () => { next.folder = patch.cwd; });
-  if (!changed) return;
-  let error = '';
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); }
-  catch { error = 'Chat settings could not be remembered on this computer.'; }
-  useChatPreferencesStore.setState({ preferences: next, error });
-}
 
-export function rememberChatFolder(cwd: string, change = beginChatPreferenceChange()): void {
-  rememberChatPreferences('', { cwd }, [], change);
+  const useChatPreferencesStore = create<{ preferences: ChatPreferences; error: string }>(() => ({
+    preferences: storedPreferences(), error: '',
+  }));
+
+  function beginChatPreferenceChange(): ChatPreferenceChange {
+    return { order: ++order };
+  }
+  function chatPreferenceOrder(): number { return order; }
+  function isLatestChatPreferenceChange(change: ChatPreferenceChange): boolean {
+    return change.order === order;
+  }
+
+  function preferredChatConfig(providers: readonly ChatProviderCapabilities[], cwd: string, preferred?: string | null): ChatThreadConfig {
+    return resolveChatPreferences(useChatPreferencesStore.getState().preferences, providers, cwd, preferred);
+  }
+  function chatConfigForProvider(providers: readonly ChatProviderCapabilities[], provider: string, cwd: string): ChatThreadConfig {
+    return resolveChatPreferences(useChatPreferencesStore.getState().preferences, providers, cwd, provider, provider);
+  }
+
+  function rememberChatPreferences(provider: string, patch: ChatPreferencePatch, providers: readonly ChatProviderCapabilities[], change = beginChatPreferenceChange()): void {
+    const state = useChatPreferencesStore.getState();
+    const cap = providers.find(p => p.provider === provider && p.installed && p.modes.length > 0);
+    const current = state.preferences;
+    const next: ChatPreferences = { ...current, providers: { ...current.providers } };
+    const row = { ...current.providers[provider] };
+    let changed = false;
+    const apply = (key: string, write: () => void) => {
+      if ((applied.get(key) ?? -1) > change.order) return;
+      applied.set(key, change.order); write(); changed = true;
+    };
+    if (cap) {
+      apply('provider', () => { next.provider = provider; });
+      if (patch.model === null || (token(patch.model, 256) && cap.models.some(m => m.id === patch.model))) {
+        apply(provider + ':model', () => { row.model = patch.model; });
+      }
+      const model = row.model ? cap.models.find(m => m.id === row.model) : cap.models.find(m => m.isDefault) ?? cap.models[0];
+      if (patch.effort === null || (token(patch.effort, 64) && model?.efforts.some(e => e.id === patch.effort))) {
+        apply(provider + ':effort', () => { row.effort = patch.effort; });
+      }
+      if (patch.mode && cap.modes.includes(patch.mode)) apply(provider + ':mode', () => { row.mode = patch.mode; });
+      if (typeof patch.plan === 'boolean' && (!patch.plan || cap.supportsPlan)) apply(provider + ':plan', () => { row.plan = patch.plan; });
+      next.providers[provider] = row;
+    }
+    if (folder(patch.cwd)) apply('folder', () => { next.folder = patch.cwd; });
+    if (!changed) return;
+    let error = '';
+    try { localStorage.setItem(storageKey, JSON.stringify(next)); }
+    catch { error = 'Chat settings could not be remembered on this computer.'; }
+    useChatPreferencesStore.setState({ preferences: next, error });
+  }
+
+  function rememberChatFolder(cwd: string, change = beginChatPreferenceChange()): void {
+    rememberChatPreferences('', { cwd }, [], change);
+  }
+  return {
+    useChatPreferencesStore, beginChatPreferenceChange, chatPreferenceOrder, isLatestChatPreferenceChange, preferredChatConfig, chatConfigForProvider, rememberChatPreferences, rememberChatFolder,
+  };
 }
+export type ChatPreferencesOf = ReturnType<typeof createChatPreferences>;
+
+/** Those of this computer. */
+export const chatPreferencesHere = createChatPreferences(STORAGE_KEY);
+export const {
+  useChatPreferencesStore, beginChatPreferenceChange, chatPreferenceOrder, isLatestChatPreferenceChange, preferredChatConfig, chatConfigForProvider, rememberChatPreferences, rememberChatFolder,
+} = chatPreferencesHere;

@@ -301,6 +301,8 @@ export interface TerminalSession {
   conversationId?: number;
   autoAccept?: boolean;
   permission?: 'edits' | 'auto';
+  /** The mode was read from the agent's screen: neither `autoAccept` nor `permission` is then manual, not unknown. */
+  modeRead?: boolean;
   background?: boolean;
   workspaceParked?: boolean;
 }
@@ -743,6 +745,8 @@ export interface SpvTerminalConfig {
   conversationId?: number;
   autoAccept?: boolean;
   permission?: 'edits' | 'auto';
+  /** The mode was read from the agent's screen: neither `autoAccept` nor `permission` is then manual, not unknown. */
+  modeRead?: boolean;
   guiMode?: boolean;
   chatDeck?: number;
   ssh?: SshTilePlace;
@@ -1609,6 +1613,8 @@ export interface IpcApi extends WorkflowAuthorityBridge {
   browserPlaces?: (others: boolean) => Promise<BrowserPlaces>;
   /** This person's other computers, what each is doing now and the SpaleSpaces and chats there. `again` also asks the ones left alone after they said no. */
   otherSpaces?: (again: boolean) => Promise<{ computers: OtherComputer[] }>;
+  /** One computer's answer while `otherSpaces` still waits for the rest. */
+  onOtherSpaces?: (cb: (computer: OtherComputer) => void) => () => void;
   /** The browsers of this computer alone, as another SpaleStudio of this person is told them. */
   ownBrowsers?: () => Promise<{ computer: string; browsers: Array<Pick<BrowserPlace, 'device' | 'browser' | 'profile' | 'tab'>> }>;
   /** One of those conversations, a page at a time: an empty cursor, or one that starts with `+`, first brings what was said since. */
@@ -2123,7 +2129,9 @@ export interface IpcApi extends WorkflowAuthorityBridge {
   workspaceSaveAs: (name: string, data: Partial<WorkspaceData>) => Promise<string>;
   workspaceRename: (id: string, name: string) => Promise<boolean>;
   /** Writes one terminal's permission mode into its saved Space, found by its history key; false when nothing changed. */
-  workspaceTerminalMode?: (id: string, historyKey: string, mode: Pick<TerminalSession, 'autoAccept' | 'permission'>) => Promise<boolean>;
+  workspaceTerminalMode?: (id: string, historyKey: string, mode: Pick<TerminalSession, 'autoAccept' | 'permission' | 'modeRead'>) => Promise<boolean>;
+  /** The permission mode Claude Code last wrote into a conversation of this computer, in its own words, or null. */
+  claudeLastMode?: (conversation: string) => Promise<string | null>;
   workspaceLoad: (id: string) => Promise<WorkspaceData | null>;
   workspaceList: (projectId?: string | null) => Promise<RecentWorkspace[]>;
   workspacePresets: (projectId?: string | null) => Promise<Array<{ id: string; name: string; terminals: number }>>;

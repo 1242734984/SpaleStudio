@@ -318,7 +318,7 @@ export const DockLayout: React.FC<DockLayoutProps> = ({ onRequestNewTerminal, on
         useTerminalStore.setState(state => {
           const previous = state.sessions.find(row => row.id === config.replaceSessionId);
           const next = { ...config.session, ...native, type:'agent' as const, cliId:config.session?.cliId,
-            name:previous?.name ?? config.session?.name ?? native.name, autoAccept:config.session?.autoAccept === true, permission:config.session?.permission,
+            name:previous?.name ?? config.session?.name ?? native.name, autoAccept:config.session?.autoAccept === true, permission:config.session?.permission, modeRead:config.session?.modeRead,
             workspaceId:previous?.workspaceId ?? config.session?.workspaceId, background:previous?.background ?? false,
             historyArchiveIds:config.session?.historyArchiveIds };
           return {sessions:[...state.sessions.filter(row => row.id !== config.replaceSessionId && row.id !== next.id),next]};

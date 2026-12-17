@@ -54,7 +54,7 @@ const groups: string[] = [];
   assert.deepEqual(items.map(item => [item.kind, item.kind === 'user' || item.kind === 'note' ? item.text : item.title, item.detail ?? null, item.status ?? null]), [
     ['user', '/model', null, null],
     ['user', 'Build the GUI', null, null],
-    ['command', 'git status --short', '', 'failed'],
+    ['command', 'git status --short', 'Show status', 'failed'],
     ['tool', 'Read', 'src\\main.rs', 'completed'],
     ['note', 'Context compacted.', null, null],
     ['command', 'ls', '', 'completed'],

@@ -32,6 +32,10 @@
 .rst-error { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 8px 14px; font-size: 12.5px; line-height: 1.45; color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); border-bottom: 1px solid var(--border-secondary); }
 .rst-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
+/* Its chats: SpaleChat, as it stands on this computer. */
+.rst-chat { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.rst-chat > * { flex: 1; min-height: 0; }
+
 /* Its terminals, as the ones here are laid out. */
 .rst-grid { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 3px; }
 .rst-grid-row { flex: 1 1 0; min-height: 0; display: flex; }

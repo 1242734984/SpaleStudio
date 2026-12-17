@@ -11,7 +11,7 @@ import { useTerminalStore } from '../stores/terminal-store';
 import { useSettingsStore } from '../stores/settings-store';
 import { useCliCapsStore } from '../stores/cli-caps-store';
 import { captureWorkspaceProjectContext } from '../stores/enhanced-workspace-store';
-import { spacePermissionFor, spacePermissionLaunch, type SpacePermission } from './agent-launch-options';
+import { keptPermission, permissionFields, spacePermissionFor, spacePermissionLaunch, type SpacePermission } from './agent-launch-options';
 
 type CommandOptions = Parameters<typeof createCommandSession>[0];
 
@@ -76,8 +76,7 @@ export async function switchRemoteAgent(id: string, cliId: string, extraArgs: st
       }
     }
   }
-  const wanted: SpacePermission = session.autoAccept ? 'skip' : session.permission ?? 'ask';
-  const level = spacePermissionFor(cli.id, wanted, useCliCapsStore.getState().caps[cli.id]?.permissionModes);
+  const level = spacePermissionFor(cli.id, keptPermission(session), useCliCapsStore.getState().caps[cli.id]?.permissionModes);
   const { flags, fresh } = remoteAgentLine(cli.id, level);
   if (!fresh) throw new Error(`${cli.name} has no command to start it.`);
   const extra = extraArgs.filter((arg) => /^[A-Za-z0-9_.:=/@+[\]-]+$/.test(arg));
@@ -87,7 +86,7 @@ export async function switchRemoteAgent(id: string, cliId: string, extraArgs: st
     computerId: computer.id, password: false, command: start.command, cliId: cli.id, ...(start.conversation ? { conversation: start.conversation } : {}),
     ...(flags && Object.keys(flags.env).length ? { env: flags.env } : {}),
   });
-  const patch = level === 'skip' ? { autoAccept: true, permission: undefined } : { autoAccept: false, permission: level === 'ask' ? undefined : level };
+  const patch = permissionFields(level);
   useTerminalStore.setState((s) => ({ sessions: s.sessions.map((x) => (x.id === id ? { ...x, ...patch } : x)) }));
   writeTerminal(id, '\r');
 }
@@ -146,7 +145,7 @@ export async function openSshSession(
   expectSshLaunch(session.id, launch);
   watchNoTerminalThere(session.id, { ...computer, admin }, launch);
   if (cli && level !== 'ask') {
-    const patch = level === 'skip' ? { autoAccept: true } : { permission: level };
+    const patch = permissionFields(level);
     useTerminalStore.setState((s) => ({ sessions: s.sessions.map((x) => (x.id === session.id ? { ...x, ...patch } : x)) }));
   }
   return session;
@@ -184,7 +183,7 @@ export async function openTypedSshSession(
     ...(cli ? { cliId: cli.id } : {}),
   });
   if (cli && level !== 'ask') {
-    const patch = level === 'skip' ? { autoAccept: true } : { permission: level };
+    const patch = permissionFields(level);
     useTerminalStore.setState((s) => ({ sessions: s.sessions.map((x) => (x.id === session.id ? { ...x, ...patch } : x)) }));
   }
   return session;

@@ -48,15 +48,17 @@ export function accountChoices(store: Pick<CliAccountsState, 'accounts' | 'activ
   };
 }
 
-async function call(op: string, input: Record<string, unknown> = {}): Promise<CliAccountsAnswer> {
-  const out = await window.spalestudio.cliAccounts?.(op, input);
-  if (!out?.ok) throw new Error(out?.error || 'Accounts are unavailable.');
-  return out;
-}
+type AccountsCall = (op: string, input: Record<string, unknown>) => Promise<CliAccountsAnswer> | undefined;
 
-export const useCliAccountsStore = create<CliAccountsState>((set, get) => {
+/** The accounts of one computer: `ask` reaches the SpaleStudio they are in, `changed` runs after a pick. */
+export const createCliAccounts = (ask: AccountsCall, changed: () => void) => create<CliAccountsState>((set, get) => {
+  const call = async (op: string, input: Record<string, unknown> = {}): Promise<CliAccountsAnswer> => {
+    const out = await ask(op, input);
+    if (!out?.ok) throw new Error(out?.error || 'Accounts are unavailable.');
+    return out;
+  };
   const apply = (out: CliAccountsAnswer) => set({ loaded: true, accounts: out.accounts, active: out.active ?? {}, scopes: out.scopes ?? {}, ownNames: out.ownNames ?? {} });
-  const settle = (out: CliAccountsAnswer) => { apply(out); void useChatStore.getState().stopIdle(); };
+  const settle = (out: CliAccountsAnswer) => { apply(out); changed(); };
   return {
     loaded: false,
     accounts: [],
@@ -71,3 +73,10 @@ export const useCliAccountsStore = create<CliAccountsState>((set, get) => {
     rename: async (cli, id, name) => apply(await call('rename', { cli, id, name })),
   };
 });
+export type CliAccountsStore = ReturnType<typeof createCliAccounts>;
+
+/** The accounts on this computer. */
+export const useCliAccountsStore = createCliAccounts(
+  (op, input) => window.spalestudio.cliAccounts?.(op, input),
+  () => { void useChatStore.getState().stopIdle(); },
+);

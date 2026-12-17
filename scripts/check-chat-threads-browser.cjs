@@ -97,8 +97,7 @@ f.count=(scope,label)=>f.group(scope,label)?.querySelectorAll('.cth-entry').leng
 f.saved=()=>JSON.parse(localStorage.getItem('spale.chat-threads.v1')||'{}');
 f.ready=true;
 </script></body></html>`;
-const openStub = "import {useChatStore,chatDefaultConfig} from '../stores/chat-store';export function openSpaleChat(id){if(id!==undefined)useChatStore.getState().select(id);}"
-  + "export async function openNewSpaleChat(){const s=useChatStore.getState();const created=await s.create(chatDefaultConfig(s.providers,'D:/fixture/spalestudio',null));s.select(created.id);return created.id;}"
+const openStub = require('./fixture-browser.cjs').openNewChatStub('D:/fixture/spalestudio') + "import {useChatStore} from '../stores/chat-store';export function openSpaleChat(id){if(id!==undefined)useChatStore.getState().select(id);}"
   + "export async function closeSpaleChat(){return true;}";
 const explorerStub = "const state={rootPath:'D:/fixture/spalestudio'};const hook=sel=>sel?sel(state):state;hook.getState=()=>state;hook.subscribe=()=>()=>{};export const useFileExplorerStore=hook;";
 

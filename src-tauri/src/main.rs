@@ -724,6 +724,14 @@ fn bridge_sync(
         "workspaceSaveAs" => workspace::save_as(S(0), A(1)),
         "workspaceRename" => workspace::rename(S(0), S(1)),
         "workspaceTerminalMode" => workspace::terminal_mode(S(0), S(1), A(2)),
+        "claudeLastMode" => {
+            let ev = events.clone();
+            let (conversation, id) = (S(0).to_string(), S(1).to_string());
+            std::thread::spawn(move || {
+                ev.emit("call:done", serde_json::json!({ "id": id, "result": agentusage::claude_last_mode(&conversation) }));
+            });
+            serde_json::Value::Null
+        }
         "workspaceLoad" => workspace::load(S(0)),
         "workspaceRead" => workspace::read(S(0)),
         "workspaceList" => workspace::list(args.get(0).and_then(|v| v.as_str())),
@@ -2295,6 +2303,8 @@ fn bridge_sync(
             terminal_host::set_dispatch(move |conn, request| ev.emit("remote:request", serde_json::json!({ "conn": conn, "request": request })));
             let ev = events.clone();
             remote_link::set_events(move |computer, event| ev.emit("remote:event", serde_json::json!({ "computer": computer, "event": event })));
+            let ev = events.clone();
+            other_spaces::set_heard(move |row| ev.emit("otherSpaces:heard", row.clone()));
             tailnet_card::start();
             terminal_host::start()?
         }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { AGENT_CLIS, getAgentCli } from '../src/shared/agent-clis';
-import { agentLaunchOptions, skipPermissionsLaunch, supportsPlanMode } from '../src/renderer/lib/agent-launch-options';
+import { agentLaunchOptions, keptPermission, permissionFields, skipPermissionsLaunch, spacePermissionFor, spacePermissionLaunch, supportsPlanMode } from '../src/renderer/lib/agent-launch-options';
 import { agentEnv, buildAgentCommand, buildResumeCommand } from '../src/renderer/lib/swarm/command';
 import { agentHistoryResumeCommand } from '../src/renderer/lib/resume-agent-history';
 import { agentPermissionMode, agentPermissionPatch, waitsForRestart } from '../src/renderer/lib/swarm/permission-policy';
@@ -59,6 +59,14 @@ assert.match(claudeResume(true), /--resume abc.*--dangerously-skip-permissions/)
 assert.match(claudeResume(false, 'auto'), /--resume abc.*--permission-mode auto/);
 assert.match(claudeResume(false, 'edits'), /--resume abc.*--permission-mode acceptEdits/);
 assert.match(claudeResume(false), /--resume abc.*--permission-mode (manual|default)/);
+// Without a conversation yet it is started anew: manual has to be said, for Claude Code's own default can be auto.
+const anew = (kept: Parameters<typeof keptPermission>[0], cli = 'claude') => spacePermissionLaunch(cli, spacePermissionFor(cli, keptPermission(kept)))?.args.join(' ') ?? null;
+assert.equal(anew({ modeRead: true }), '--permission-mode default', 'left in manual: told to ask');
+assert.equal(anew({}), null, 'never read: the CLI starts as it likes');
+assert.match(anew({ permission: 'auto', modeRead: true })!, /--permission-mode auto/);
+assert.match(anew({ autoAccept: true, modeRead: true })!, /--dangerously-skip-permissions/);
+assert.equal(anew({ modeRead: true }, 'codex'), null, 'only Claude Code is read and told');
+for (const level of ['manual', 'edits', 'auto', 'skip'] as const) assert.equal(keptPermission(permissionFields(level)), level);
 assert.match(buildAgentCommand({ ...base('antigravity', false), launchMode: 'plan' } as never).command, /--mode plan/);
 assert.match(cmd('gemini', 'edits'), /--approval-mode=auto_edit/);
 assert.match(cmd('qwen-coder', 'edits'), /--approval-mode=auto-edit/);

@@ -3,7 +3,7 @@ import { useDockStore } from '../stores/dock-store';
 import { createAgentSession, createTerminalSession } from './create-terminal-session';
 import { cdCommandFor } from './shell-paths';
 import { writeTerminal } from './terminal-input';
-import { spacePermissionFor, spacePermissionLaunch, type SpacePermission } from './agent-launch-options';
+import { keptPermission, spacePermissionFor, spacePermissionLaunch } from './agent-launch-options';
 import { useCliCapsStore } from '../stores/cli-caps-store';
 
 export function renameSession(id: string, rawName: string): boolean {
@@ -68,8 +68,7 @@ export async function switchSessionCli(id: string, cli: string, launchArgs: stri
   const old = useTerminalStore.getState().sessions.find((s) => s.id === id);
   if (!old) throw new Error('That terminal is gone');
   if (old.type !== 'agent') throw new Error('Only an agent tile can switch its CLI');
-  const wanted: SpacePermission = old.autoAccept ? 'skip' : old.permission ?? 'ask';
-  const level = spacePermissionFor(cli, wanted, useCliCapsStore.getState().caps[cli]?.permissionModes);
+  const level = spacePermissionFor(cli, keptPermission(old), useCliCapsStore.getState().caps[cli]?.permissionModes);
   const flags = spacePermissionLaunch(cli, level);
   return restartSessionIn(id, old.cwd, cli, {
     args: [...(flags?.args ?? []), ...launchArgs],

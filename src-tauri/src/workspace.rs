@@ -277,8 +277,9 @@ pub fn rename(id: &str, name: &str) -> Value {
 }
 
 /// The saved Space with the permission mode of one of its terminals changed, or None when it already says that or
-/// holds no such terminal. The terminal is found by its history key, the one name it keeps for good.
-fn with_terminal_mode(mut state: Value, history_key: &str, auto_accept: bool, permission: Option<&str>) -> Option<Value> {
+/// holds no such terminal. The terminal is found by its history key, the one name it keeps for good. `read` says the
+/// mode was seen on the agent's screen, so that a terminal with neither is in manual mode rather than in an unknown one.
+fn with_terminal_mode(mut state: Value, history_key: &str, auto_accept: bool, permission: Option<&str>, read: bool) -> Option<Value> {
     let permission = permission.filter(|mode| !auto_accept && matches!(*mode, "auto" | "edits"));
     let mut changed = false;
     for terminal in state.get_mut("terminalConfigs")?.as_array_mut()? {
@@ -287,13 +288,16 @@ fn with_terminal_mode(mut state: Value, history_key: &str, auto_accept: bool, pe
         }
         let Some(fields) = terminal.as_object_mut() else { continue };
         if fields.get("autoAccept").and_then(Value::as_bool).unwrap_or(false) == auto_accept
-            && fields.get("permission").and_then(Value::as_str) == permission {
+            && fields.get("permission").and_then(Value::as_str) == permission
+            && fields.get("modeRead").and_then(Value::as_bool).unwrap_or(false) == read {
             continue;
         }
         fields.remove("autoAccept");
         fields.remove("permission");
+        fields.remove("modeRead");
         if auto_accept { fields.insert("autoAccept".into(), json!(true)); }
         if let Some(mode) = permission { fields.insert("permission".into(), json!(mode)); }
+        if read { fields.insert("modeRead".into(), json!(true)); }
         changed = true;
     }
     changed.then_some(state)
@@ -311,7 +315,8 @@ pub fn terminal_mode(id: &str, history_key: &str, mode: &Value) -> Value {
     let raw = row.get("state_json").and_then(Value::as_str).unwrap_or("");
     let Ok(state) = serde_json::from_str::<Value>(raw) else { return json!(false) };
     let auto_accept = mode.get("autoAccept").and_then(Value::as_bool).unwrap_or(false);
-    let Some(next) = with_terminal_mode(state, history_key, auto_accept, mode.get("permission").and_then(Value::as_str)) else {
+    let read = mode.get("modeRead").and_then(Value::as_bool).unwrap_or(false);
+    let Some(next) = with_terminal_mode(state, history_key, auto_accept, mode.get("permission").and_then(Value::as_str), read) else {
         return json!(false);
     };
     json!(exec(
@@ -635,19 +640,21 @@ mod tests {
             {"type":"agent","cliId":"claude","historyKey":"a","autoAccept":true},
             {"type":"agent","cliId":"claude","historyKey":"b","autoAccept":true},
             {"type":"terminal"}]});
-        let auto = with_terminal_mode(space.clone(), "a", false, Some("auto")).unwrap();
+        let auto = with_terminal_mode(space.clone(), "a", false, Some("auto"), false).unwrap();
         assert_eq!(auto["terminalConfigs"][0], json!({"type":"agent","cliId":"claude","historyKey":"a","permission":"auto"}));
         assert_eq!(auto["terminalConfigs"][1], space["terminalConfigs"][1], "the other tile is left alone");
         assert_eq!(auto["name"], "One");
-        assert!(with_terminal_mode(auto.clone(), "a", false, Some("auto")).is_none(), "nothing is written twice");
-        let manual = with_terminal_mode(auto.clone(), "a", false, None).unwrap();
+        assert!(with_terminal_mode(auto.clone(), "a", false, Some("auto"), false).is_none(), "nothing is written twice");
+        let manual = with_terminal_mode(auto.clone(), "a", false, None, false).unwrap();
         assert_eq!(manual["terminalConfigs"][0], json!({"type":"agent","cliId":"claude","historyKey":"a"}));
-        let bypass = with_terminal_mode(auto, "a", true, Some("auto")).unwrap();
+        let seen = with_terminal_mode(manual, "a", false, None, true).expect("manual that was read is not the same as not known");
+        assert_eq!(seen["terminalConfigs"][0], json!({"type":"agent","cliId":"claude","historyKey":"a","modeRead":true}));
+        let bypass = with_terminal_mode(auto, "a", true, Some("auto"), false).unwrap();
         assert_eq!(bypass["terminalConfigs"][0], json!({"type":"agent","cliId":"claude","historyKey":"a","autoAccept":true}));
-        assert!(with_terminal_mode(space.clone(), "gone", false, None).is_none());
-        assert!(with_terminal_mode(space.clone(), "", false, None).is_none(), "a tile without a key is never guessed");
-        assert!(with_terminal_mode(space, "a", false, Some("root")).unwrap()["terminalConfigs"][0]["permission"].is_null(), "an unknown mode is not kept");
-        assert!(with_terminal_mode(json!({"terminals":[]}), "a", true, None).is_none());
+        assert!(with_terminal_mode(space.clone(), "gone", false, None, false).is_none());
+        assert!(with_terminal_mode(space.clone(), "", false, None, false).is_none(), "a tile without a key is never guessed");
+        assert!(with_terminal_mode(space, "a", false, Some("root"), false).unwrap()["terminalConfigs"][0]["permission"].is_null(), "an unknown mode is not kept");
+        assert!(with_terminal_mode(json!({"terminals":[]}), "a", true, None, false).is_none());
     }
 
     fn counts(conn: &rusqlite::Connection) -> Vec<(String, i64)> {

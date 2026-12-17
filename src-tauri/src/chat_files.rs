@@ -259,6 +259,10 @@ pub fn handle(
                 fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
                 return Ok(json!({"ok":true}));
             }
+            // For another computer, which saves the file where its person says.
+            if input["raw"] == true {
+                return Ok(json!({"ok":true,"data":STANDARD.encode(read_attachment(&a)?)}));
+            }
             if a.size > MAX_PREVIEW {
                 return Ok(json!({"ok":true,"dataUrl":null,"text":null}));
             }

@@ -45,6 +45,7 @@ export function buildAdoptedSession(config: SpvTerminalConfig, d: TerminalSessio
     conversationId: config.conversationId,
     autoAccept: config.autoAccept || false,
     permission: config.permission,
+    modeRead: config.modeRead,
   };
 }
 

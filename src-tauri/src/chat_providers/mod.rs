@@ -273,6 +273,9 @@ pub struct ChatThreadSummary {
     pub pending_approvals: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    /// Nothing of the person's is in it: no message, unsent text, file or name of their own. It stands in no list.
+    #[serde(default)]
+    pub blank: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -483,6 +486,7 @@ mod tests {
             active_turn_id: None,
             pending_approvals: 0,
             project_id: None,
+            blank: true,
         };
         let v = serde_json::to_value(&summary).unwrap();
         assert_eq!(v["mode"], "readOnly");

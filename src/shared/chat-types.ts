@@ -73,6 +73,8 @@ export interface ChatThreadSummary extends ChatThreadConfig {
   activeTurnId: string | null;
   pendingApprovals: number;
   projectId?: string;
+  /** Nothing of the person's is in it yet: no message, unsent text, file or name of their own. No list shows it. */
+  blank?: boolean;
 }
 
 export interface ChatThread extends ChatThreadSummary {

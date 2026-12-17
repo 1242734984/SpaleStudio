@@ -147,6 +147,7 @@ SpaleStudio also sends messages nobody asked for in that moment, as `{"event":{�
 | --- | --- | --- |
 | `swarm` | every connection | a Swarm changed; at most once every 600 ms; read it again with `swarm.list` or `swarm.get` |
 | `chat` | every connection | a SpaleChat conversation changed; at most once every 600 ms |
+| `chat-events` | a connection watching chats | see `chat.watch`: `{ events: ChatEvent[] }`, the window's own chat events (`src/shared/chat-types.ts`), gathered over 40 ms, the pieces of one answer joined |
 | `terminal`, `terminal-data` | a connection watching that terminal | see `terminal.watch` |
 | `session`, `transcript`, `session-closed` | a connection watching sessions | see `sessions.watch` |
 | `screen` | a connection watching the screen | see `screen.watch` |
@@ -256,6 +257,20 @@ browsers of every computer, the ones elsewhere asked for over ssh when `others` 
 | `chat.create` | `{ provider?, cwd, title?, text? }` | `{ id }`. `cwd` is any folder; `text`, when given, is sent as the first message |
 | `chat.read` | `{ id }` | `{ id, title, provider, status, items }`, the newest 100 items as `{ id, kind, text, title, at, streaming }` |
 | `chat.send` | `{ id, text }` | what the native `chatThreads('send')` answers |
+
+The methods below are for the SpaleStudio of another computer, whose page is the same SpaleChat on this computer's
+chats (`src/renderer/lib/remote-chat.ts` here, `lib/remote-chat-host.ts` there). An older SpaleStudio does
+not have them (`chat.watch` is refused as an unknown method); the page then uses the three above and leaves out what they cannot do, with the reason.
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `chat.watch` | — | `{ ok, folder, folders }`: where chats go here, and the folders SpaleStudio knows; starts `chat-events` |
+| `chat.unwatch` | — | `{ ok }` |
+| `chat.threads` | `{ op, input }` | what the window's `chatThreads(op, input)` answers. `op` is one of `CHAT_OPS`: `providers`, `list`, `get`, `create`, `configure`, `rename`, `attach`, `detach`, `attachment`, `artifact`, `send`, `cancel`, `approve`, `delete`. `attach` takes `{ id, name, data, more?, upload? }`, base64 of at most 2097150 bytes a part, as `agent.attach` does |
+| `chat.accounts` | `{ op: 'list' \| 'assign' \| 'activate', input }` | the accounts by name, without folders or anything that signs in. `assign` only for a scope `chat:…`; adding, naming and removing is refused |
+| `chat.limits` | `{ cli, account, force? }` | `UsageLimits` |
+| `chat.commands` | `{ cli, cwd }` | `{ cli, cwd, pending, commands }`: what `/` offers. `cwd` is the folder of a chat or one SpaleStudio knows |
+| `chat.files` | `{ cwd, query }` | `{ files: {name, path, isDirectory}[] }`, at most 60, for `@` |
 
 ### Swarm (`remote-control.ts` and `remote-studio.ts`)
 

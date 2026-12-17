@@ -63,9 +63,19 @@ export function skipPermissionsLaunch(cliId: string): AgentLaunchOptions | null 
   return { args, env: { ...(cli.autoApproveEnv ?? {}) } };
 }
 
-export type SpacePermission = 'ask' | 'edits' | 'auto' | 'skip';
+/** `ask` starts a CLI without a word about permissions, `manual` tells it to ask: Claude Code's default can be auto. */
+export type SpacePermission = 'ask' | 'manual' | 'edits' | 'auto' | 'skip';
+/** The mode a terminal was left in, as it is started again (`lib/agent-mode-memory.ts` keeps these fields). */
+export function keptPermission(kept: { autoAccept?: boolean; permission?: 'edits' | 'auto'; modeRead?: boolean }): SpacePermission {
+  return kept.autoAccept ? 'skip' : kept.permission ?? (kept.modeRead ? 'manual' : 'ask');
+}
+/** The fields a terminal started with `level` keeps. */
+export function permissionFields(level: SpacePermission): { autoAccept: boolean; permission?: 'edits' | 'auto'; modeRead?: boolean } {
+  return { autoAccept: level === 'skip', permission: level === 'edits' || level === 'auto' ? level : undefined, modeRead: level === 'manual' || undefined };
+}
 export function spacePermissionFor(cliId: string, wanted: SpacePermission, permissionModes?: string[]): SpacePermission {
   if (wanted === 'skip') return skipPermissionsLaunch(cliId) ? 'skip' : 'ask';
+  if (wanted === 'manual') return cliId === 'claude' ? 'manual' : 'ask';
   const cli = getAgentCli(cliId);
   const listed = (flag?: string) => cliId !== 'claude' || !flag || !permissionModes?.length || permissionModes.includes(flag.split(/s+/).pop() ?? '');
   if (wanted === 'auto' && supportsAutoMode(cliId) && listed(cli?.autoModeFlag)) return 'auto';
@@ -76,6 +86,8 @@ export function spacePermissionLaunch(cliId: string, mode: SpacePermission): Age
   const cli = getAgentCli(cliId);
   if (!cli || mode === 'ask') return null;
   if (mode === 'skip') return skipPermissionsLaunch(cliId);
+  // `default` is what every version takes: the newer name for it, `manual`, is unknown to an older one over ssh.
+  if (mode === 'manual') return cliId === 'claude' ? { args: ['--permission-mode', 'default'], env: {} } : null;
   if (mode === 'auto') return cli.autoModeFlag ? { args: words(cli.autoModeFlag), env: {} } : null;
   return cli.acceptEditsFlag || cli.acceptEditsEnv ? { args: words(cli.acceptEditsFlag), env: { ...(cli.acceptEditsEnv ?? {}) } } : null;
 }

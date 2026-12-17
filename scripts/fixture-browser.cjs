@@ -8,6 +8,10 @@ const { spawn } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 
 const repo = path.resolve(__dirname, '..');
+/** For a stub of lib/open-spale-chat.ts: a new chat as the app makes it, without the pages around it. `folder` is where chats go. */
+const openNewChatStub = folder => "import {chatDefaultConfig,lastChatAgent,useChatStore as chats} from '../stores/chat-store';import {chatFolder as chatsGo} from './chat-folder';export async function openNewSpaleChat(folder){"
+  + "const s=chats.getState();const blank=s.blankChat(folder);if(blank){openSpaleChat(blank);return blank;}const list=s.providers.length?s.providers:await s.loadProviders();"
+  + "const made=await s.create(chatDefaultConfig(list,folder||chatsGo()||" + JSON.stringify(folder) + ",lastChatAgent(s.threads,folder,s.selectedId)));openSpaleChat(made.id);return made.id;}";
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function chromium() {
@@ -138,4 +142,4 @@ async function inBrowser({ name, port, module, head = '', viewport = [1200, 900]
   }
 }
 
-module.exports = { inBrowser, repo, delay };
+module.exports = { inBrowser, repo, delay, openNewChatStub };

@@ -29,6 +29,7 @@ import { bringPast, followPast } from '../../lib/ssh-conversation';
 import { useSshLaunchStore } from '../../lib/ssh-launch';
 import { useTerminalRemoteStore } from '../../stores/terminal-remote-store';
 import { useAgentLaunch } from '../../lib/agent-launch';
+import { useAgentScreen } from '../../lib/agent-screen';
 import { slashCommandName } from '../../../shared/cli-slash-commands';
 import { slashShowsTerminal, useSlashRows, type SlashAgent } from '../../lib/cli-slash-commands';
 import { useSlashMenu } from '../chat/slash-menu';
@@ -84,7 +85,8 @@ export const TileChat: React.FC<TileChatProps> = ({ session, visible, asking, on
   const [readError, setReadError] = useState('');
   const [running, setRunning] = useState(false);
   const [draft, setDraft] = useState('');
-  const [pending, setPending] = useState<{ text: string; at: number } | null>(null);
+  /** A message on its way: `sent` once the agent's terminal has it, `had` how often the conversation said the same before. */
+  const [pending, setPending] = useState<{ text: string; at: number; sent: boolean; had: number } | null>(null);
   const [sendError, setSendError] = useState('');
   const cursor = useRef<string | undefined>(undefined);
   const reading = useRef(false);
@@ -229,14 +231,14 @@ export const TileChat: React.FC<TileChatProps> = ({ session, visible, asking, on
   const items = useMemo(() => tileChatItems(said, session.cwd, {
     agent: providerName, ...(handoff ? { earlier: { from: handoff.from, to: handoff.to, messages: handoff.earlier } } : {}),
   }), [said, session.cwd, providerName, handoff]);
+  const saidBefore = (text: string) => items.filter(item => item.kind === 'user' && !item.id.startsWith(EARLIER_ID) && item.text === text.trim()).length;
   useEffect(() => {
-    if (!pending) return;
-    const arrived = items.some(item => item.kind === 'user' && !item.id.startsWith(EARLIER_ID) && item.text === pending.text.trim());
-    if (arrived || Date.now() - pending.at > 60_000) setPending(null);
-  }, [items, pending]);
+    // It stays "not read yet" for as long as the agent works without taking it in.
+    if (pending && (saidBefore(pending.text) > pending.had || (pending.sent && !busy && Date.now() - pending.at > 60_000))) setPending(null);
+  }, [items, pending, busy]);
   const pendingRow = useMemo<ChatPendingSend | undefined>(() => pending ? {
     item: { id: 'tile-pending', kind: 'user', text: pending.text, createdAt: pending.at, seq: Number.MAX_SAFE_INTEGER, streaming: false, attachments: [] },
-    phase: 'sending',
+    phase: pending.sent ? 'sent' : 'sending',
   } : undefined, [pending]);
 
   const [sending, setSending] = useState(false);
@@ -259,11 +261,13 @@ export const TileChat: React.FC<TileChatProps> = ({ session, visible, asking, on
   const slash = useSlashMenu({ text: draft, onText: setDraft, rows: slashRows, disabled: !session.isActive, onRun: row => chipOf(row)?.click() });
   const deliver = async (text: string) => {
     const command = slashCommandName(text);
-    await onSend(text);
+    const shows = !reported && !command;
+    if (shows) setPending({ text, at: Date.now(), sent: false, had: saidBefore(text) });
+    try { await onSend(text); } catch (error) { if (alive.current) setPending(null); throw error; }
     if (command && slashShowsTerminal(slashAgent, text)) onShowTerminal();
     if (reported) { noteSaid(session.id, archive, text); return; }
     if (!alive.current || command) return;
-    setPending({ text, at: Date.now() });
+    setPending(current => current && current.text === text ? { ...current, at: Date.now(), sent: true } : current);
     setRunning(true);
     if (!synced.current) latestStart.current();
   };
@@ -278,18 +282,19 @@ export const TileChat: React.FC<TileChatProps> = ({ session, visible, asking, on
     const text = draft.trim();
     if (!text || sending) return;
     if (busy || asking) { holdMessage(heldKey, text); setDraft(''); return; }
-    setSending(true); setSendError('');
+    setSending(true); setSendError(''); setDraft('');
     try {
       await deliver(text);
-      if (!alive.current) return;
-      setDraft('');
     } catch (error) {
-      if (alive.current) setSendError(error instanceof Error ? error.message : String(error));
+      if (!alive.current) return;
+      setDraft(current => current ? `${text}\n${current}` : text);
+      setSendError(error instanceof Error ? error.message : String(error));
     } finally {
       if (alive.current) setSending(false);
     }
   };
 
+  const screenWork = useAgentScreen(session.id)?.work;
   const status = asking ? 'waiting' : busy ? 'running' : 'idle';
   const empty = !items.length && !pendingRow;
 
@@ -329,7 +334,7 @@ export const TileChat: React.FC<TileChatProps> = ({ session, visible, asking, on
                 <button type="button" className="tile-chat-terminal" onClick={onShowTerminal}><SquareTerminal size={13} aria-hidden="true" /> Show terminal</button>
               </div>
             </div>
-            : <ChatTranscript items={items} status={status} onApprove={() => {}} bottomInset={12} />}
+            : <ChatTranscript items={items} status={status} onApprove={() => {}} bottomInset={12} work={screenWork} onInterrupt={onInterrupt} />}
           <div className="chat-thread-layout__composer">
             {asking && <TileAsk sessionId={session.id} who={who} onShowTerminal={onShowTerminal} />}
             {sendError && <div className="chat-inline-error" role="alert">
@@ -374,7 +379,7 @@ export const TileChat: React.FC<TileChatProps> = ({ session, visible, asking, on
             <p>{readError && !/not found/i.test(readError) ? `The conversation could not be read: ${readError}` : 'The same agent as in the terminal. Nothing here is saved as a chat.'}</p>
             <button type="button" className="tile-chat-terminal" onClick={onShowTerminal}><SquareTerminal size={13} aria-hidden="true" /> Show terminal</button>
           </div>
-          : <ChatTranscript items={items} pending={pendingRow} status={status} onApprove={() => {}} bottomInset={12} />}
+          : <ChatTranscript items={items} pending={pendingRow} status={status} onApprove={() => {}} bottomInset={12} receipts="taken" work={screenWork} onInterrupt={onInterrupt} />}
         <div className="chat-thread-layout__composer">
           {asking && <TileAsk sessionId={session.id} who={session.name || providerName} onShowTerminal={onShowTerminal} />}
           {sendError && <div className="chat-inline-error" role="alert">

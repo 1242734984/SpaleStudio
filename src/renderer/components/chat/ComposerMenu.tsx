@@ -21,6 +21,8 @@ export interface ComposerMenuProps {
   trigger: ComposerTrigger | null;
   commands: ComposerRow[];
   root: string;
+  /** Where the files are looked for, when not on this computer. */
+  find?: (root: string, query: string) => Promise<MenuFile[]>;
   onCommand: (row: ComposerRow) => void;
   onFile: (file: MenuFile) => void;
   keys: React.MutableRefObject<((event: React.KeyboardEvent<HTMLTextAreaElement>) => boolean) | null>;
@@ -35,7 +37,7 @@ const typedInFull = (row: ComposerRow | undefined, query: string): boolean => {
   return (row.name ?? row.id).toLowerCase() === wanted || !!row.aliases?.some(alias => alias.toLowerCase() === wanted);
 };
 
-export const ComposerMenu: React.FC<ComposerMenuProps> = ({ trigger, commands, root, onCommand, onFile, keys, onDismiss, className }) => {
+export const ComposerMenu: React.FC<ComposerMenuProps> = ({ trigger, commands, root, find, onCommand, onFile, keys, onDismiss, className }) => {
   const [files, setFiles] = useState<MenuFile[]>([]);
   const [searching, setSearching] = useState(false);
   const [highlight, setHighlight] = useState(0);
@@ -45,16 +47,16 @@ export const ComposerMenu: React.FC<ComposerMenuProps> = ({ trigger, commands, r
 
   useEffect(() => {
     setFiles([]);
-    if (pathQuery === null || !pathQuery.trim() || !root || !window.spalestudio?.fsSearch) { setSearching(false); return; }
+    if (pathQuery === null || !pathQuery.trim() || !root || !(find || window.spalestudio?.fsSearch)) { setSearching(false); return; }
     let live = true;
     setSearching(true);
     const timer = window.setTimeout(() => {
-      void window.spalestudio.fsSearch(root, pathQuery).then(found => {
+      void (find ?? window.spalestudio.fsSearch)(root, pathQuery).then(found => {
         if (live) setFiles(rankFiles(found ?? [], pathQuery));
       }).catch(() => { if (live) setFiles([]); }).finally(() => { if (live) setSearching(false); });
     }, SEARCH_DELAY_MS);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [pathQuery, root]);
+  }, [pathQuery, root, find]);
 
   const rows = useMemo(() => (trigger?.kind === 'slash' ? matchCommands(commands, query) : []), [trigger?.kind, commands, query]);
   const count = trigger?.kind === 'slash' ? rows.length : files.length;

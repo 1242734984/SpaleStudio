@@ -14,7 +14,10 @@ interface UsageLimitsState {
 
 const keyOf = (cli: string, account: string) => `${cli}:${account}`;
 
-export const useUsageLimitsStore = create<UsageLimitsState>((set, get) => ({
+type LimitsAsk = (input: { cli: string; account: string; force: boolean }) => Promise<UsageLimits> | undefined;
+
+/** The usage limits of one computer's accounts; `ask` reaches the SpaleStudio that reads them. */
+export const createUsageLimits = (ask: LimitsAsk) => create<UsageLimitsState>((set, get) => ({
   limits: {},
   checking: {},
   read: async (cli, account, force = false) => {
@@ -22,7 +25,7 @@ export const useUsageLimitsStore = create<UsageLimitsState>((set, get) => ({
     if (get().checking[key]) return;
     set(state => ({ checking: { ...state.checking, [key]: true } }));
     try {
-      const answer = await window.spalestudio.usageLimits?.({ cli, account, force });
+      const answer = await ask({ cli, account, force });
       if (answer) set(state => ({ limits: { ...state.limits, [key]: answer } }));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -32,12 +35,15 @@ export const useUsageLimitsStore = create<UsageLimitsState>((set, get) => ({
     }
   },
 }));
+export type UsageLimitsStore = ReturnType<typeof createUsageLimits>;
 
-export function useUsageLimits(cli: string, account: string, busy = false, enabled = true, live = false) {
+export const useUsageLimitsStore = createUsageLimits((input) => window.spalestudio.usageLimits?.(input));
+
+export function useUsageLimits(cli: string, account: string, busy = false, enabled = true, live = false, useStore: UsageLimitsStore = useUsageLimitsStore) {
   const key = keyOf(cli, account);
-  const limits = useUsageLimitsStore(state => state.limits[key]);
-  const checking = useUsageLimitsStore(state => !!state.checking[key]);
-  const read = useUsageLimitsStore(state => state.read);
+  const limits = useStore(state => state.limits[key]);
+  const checking = useStore(state => !!state.checking[key]);
+  const read = useStore(state => state.read);
   const moving = live && busy;
   useEffect(() => {
     if (!enabled) return;

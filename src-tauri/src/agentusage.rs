@@ -243,6 +243,54 @@ pub fn claude_session_by_id(projects_root: &Path, id: &str) -> Option<Session> {
     None
 }
 
+/// A conversation is read from its end at most this far back for its mode: turns with many pictures are long.
+const MODE_WITHIN: u64 = 64 * 1024 * 1024;
+
+/// The mode a line of a conversation names: Claude Code writes `{"type":"permission-mode","permissionMode":"auto",…}`
+/// after a turn, and the mode of the moment into each message of the person. A subagent's lines are not the person's.
+fn mode_in_line(line: &[u8]) -> Option<String> {
+    const FIELD: &[u8] = b"\"permissionMode\"";
+    if !line.windows(FIELD.len()).any(|part| part == FIELD) { return None; }
+    let v: Value = serde_json::from_slice(line).ok()?;
+    if !matches!(v.get("type").and_then(Value::as_str), Some("permission-mode" | "user")) || v.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let mode = v.get("permissionMode").and_then(Value::as_str)?;
+    (!mode.is_empty() && mode.len() <= 32 && mode.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| mode.to_string())
+}
+
+/// The last mode in a conversation file. These grow to hundreds of megabytes, so it is read from the end.
+fn last_mode_in(path: &Path, step: usize) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let end = file.metadata().ok()?.len();
+    let mut at = end;
+    // The start of the line the last step began in the middle of.
+    let mut rest: Vec<u8> = Vec::new();
+    while at > 0 && end - at < MODE_WITHIN {
+        let size = (step as u64).min(at);
+        at -= size;
+        file.seek(SeekFrom::Start(at)).ok()?;
+        let mut part = vec![0u8; size as usize];
+        file.read_exact(&mut part).ok()?;
+        part.append(&mut rest);
+        let whole = if at == 0 { 0 } else {
+            match part.iter().position(|b| *b == b'\n') { Some(n) => n + 1, None => { rest = part; continue; } }
+        };
+        if let Some(mode) = part[whole..].rsplit(|b| *b == b'\n').find_map(mode_in_line) { return Some(mode); }
+        part.truncate(whole);
+        rest = part;
+    }
+    None
+}
+
+/// The permission mode Claude Code last wrote into a conversation of this computer, in its own words.
+pub fn claude_last_mode(id: &str) -> Value {
+    let Some(projects) = crate::claude_sessions::config_dir(&[]).map(|dir| dir.join("projects")) else { return Value::Null };
+    let Some(Session { place: Place::File(path), .. }) = claude_session_by_id(&projects, id) else { return Value::Null };
+    last_mode_in(&path, 1024 * 1024).map(Value::String).unwrap_or(Value::Null)
+}
+
 pub fn claude_sessions(projects_root: &Path, cwd: &str) -> Vec<Session> {
     let want = norm_dir(cwd);
     let mut out = Vec::new();
@@ -1309,6 +1357,36 @@ mod tests {
         assert_eq!(iso_ms("1970-01-02T00:00:01.5Z"), 86_401_500);
         assert_eq!(iso_ms("2026-09-02T11:55:31.438Z"), 1_788_350_131_438);
         assert_eq!(iso_ms("nonsense"), 0);
+    }
+
+    #[test]
+    fn the_last_mode_of_a_conversation_is_read_from_its_end() {
+        let dir = std::env::temp_dir().join(format!("spale-last-mode-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("one.jsonl");
+        let long = "x".repeat(5000);
+        let rows = [
+            r#"{"type":"permission-mode","permissionMode":"plan","sessionId":"s"}"#.to_string(),
+            r#"{"type":"user","permissionMode":"default","message":{"role":"user","content":"boats"}}"#.to_string(),
+            r#"{"type":"permission-mode","permissionMode":"auto","sessionId":"s"}"#.to_string(),
+            r#"{"type":"user","isSidechain":true,"permissionMode":"bypassPermissions","message":{"content":"a subagent"}}"#.to_string(),
+            format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{{\"type\":\"permission-mode\",\"permissionMode\":\"bypassPermissions\"}} {long}"}}]}}}}"#),
+            r#"{"type":"ai-title","aiTitle":"Boats"}"#.to_string(),
+        ];
+        std::fs::write(&file, rows.join("\n") + "\n").unwrap();
+        // However the steps cut the lines, what a person or an agent wrote about modes is not one.
+        for step in [1, 7, 64, 4096, 1 << 20] { assert_eq!(last_mode_in(&file, step).as_deref(), Some("auto"), "in steps of {step}"); }
+        std::fs::write(&file, rows[..2].join("\n")).unwrap();
+        for step in [1, 64, 1 << 20] { assert_eq!(last_mode_in(&file, step).as_deref(), Some("default"), "a message says it too, also in a last line without an end"); }
+        std::fs::write(&file, rows[0].as_str()).unwrap();
+        assert_eq!(last_mode_in(&file, 10).as_deref(), Some("plan"), "the first line counts as well");
+        std::fs::write(&file, rows[4].as_str()).unwrap();
+        assert_eq!(last_mode_in(&file, 64), None);
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(last_mode_in(&file, 64), None);
+        assert_eq!(last_mode_in(&dir.join("gone.jsonl"), 64), None);
+        assert!(claude_last_mode("../x").is_null());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

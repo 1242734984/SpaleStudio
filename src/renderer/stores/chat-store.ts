@@ -1,4 +1,5 @@
-import { beginChatPreferenceChange, preferredChatConfig, rememberChatPreferences } from '../lib/chat-preferences';
+import { chatPreferencesHere, preferredChatConfig, type ChatPreferencesOf } from '../lib/chat-preferences';
+import { useMemo } from 'react';
 import { create } from 'zustand';
 import type {
   ChatAttachment, ChatEvent, ChatItem, ChatOp, ChatPermissionMode, ChatProviderCapabilities, ChatThread, ChatThreadConfig, ChatThreadSummary, ChatUsage,
@@ -26,9 +27,8 @@ export type ChatBusy = 'attachment' | 'send' | 'configuration' | 'cancel' | 'app
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-const currentProjectId = (): string | null => useProjectStore.getState().currentProject?.metadata.id ?? null;
+const openProjectId = (): string | null => useProjectStore.getState().currentProject?.metadata.id ?? null;
 const inProject = (projectId?: string | null): Record<string, string> => (projectId ? { projectId } : {});
-let projectWired: (() => void) | null = null;
 
 const deletedIds = new Set<string>();
 const deleted = (id: string): boolean => deletedIds.has(id);
@@ -41,6 +41,21 @@ export async function api(op: ChatOp, input: Record<string, unknown>): Promise<B
   if (op === 'delete' && result?.ok === true && !result.error && typeof input.id === 'string') deletedIds.add(input.id);
   if (!result || result.ok === false || result.error) throw new Error(result?.error || `SpaleChat could not ${op}.`);
   return result;
+}
+
+export type ChatApi = (op: ChatOp, input: Record<string, unknown>) => Promise<BridgeAnswer>;
+
+/** Where a chat store has its chats: on this computer, or in the SpaleStudio of another one (`lib/remote-chat-host.ts`). */
+export interface ChatSource {
+  api: ChatApi;
+  /** Hands over every event of those chats; null while there is nothing to listen to. */
+  listen: (take: (event: ChatEvent) => void) => (() => void) | null;
+  preferences: ChatPreferencesOf;
+  /** This computer lists the chats of the project that is open; another one's list is its own. */
+  ofProject: boolean;
+  providersKey: string;
+  /** Unsent text. This computer saves it with the chat; for another one it stays in this window's own storage. */
+  drafts?: { get: (id: string) => string; set: (id: string, value: string) => void };
 }
 
 const summaryOf = (thread: ChatThread): ChatThreadSummary => {
@@ -74,10 +89,28 @@ export function chatDefaultConfig(providers: ChatProviderCapabilities[], cwd: st
 export const sortedChatThreads = (threads: Record<string, ChatThreadSummary>): ChatThreadSummary[] =>
   Object.values(threads).sort((a, b) => b.updatedAt - a.updatedAt);
 
+const placeKey = (path: string): string => path.replace(/[\\/]+$/, '').toLowerCase();
+/** The agent a new chat starts with when none was chosen before: the last one used in that folder, else in the chat on show, else the newest. */
+export function lastChatAgent(threads: Record<string, ChatThreadSummary>, folder?: string | null, selectedId?: string | null): string | null {
+  const newest = sortedChatThreads(threads);
+  return (folder ? newest.find(thread => placeKey(thread.cwd) === placeKey(folder)) : undefined)?.provider
+    ?? (selectedId ? threads[selectedId]?.provider : undefined) ?? newest[0]?.provider ?? null;
+}
+
+/** The chats a list shows, newest first: every one but those with nothing in them. */
+export function useListedChats(useStore: ChatStore): ChatThreadSummary[] {
+  const threads = useStore(s => s.threads);
+  const blank = useStore(s => Object.keys(s.threads).filter(s.isBlank).join(' '));
+  return useMemo(() => {
+    const hidden = new Set(blank.split(' '));
+    return sortedChatThreads(threads).filter(thread => !hidden.has(thread.id));
+  }, [threads, blank]);
+}
+
 export type ChatDraftAttachment = ChatAttachment & { previewUrl?: string; uploading?: boolean; uploadError?: string };
 export interface ChatPendingSend {
   item: ChatItem & { attachments: ChatDraftAttachment[] };
-  phase: 'uploading' | 'sending';
+  phase: 'uploading' | 'sending' | 'sent';
   turnId?: string;
 }
 
@@ -85,6 +118,8 @@ interface ChatState {
   threads: Record<string, ChatThreadSummary>;
   items: Record<string, ChatItem[]>;
   moreItems: Record<string, boolean>;
+  /** How many tokens the agent wrote in the turn that runs now, by chat. Nothing for a turn whose start was not seen. */
+  turnTokens: Record<string, number>;
   drafts: Record<string, ChatDraftState>;
   attachments: Record<string, ChatDraftAttachment[]>;
   outgoing: Record<string, ChatPendingSend | undefined>;
@@ -120,12 +155,15 @@ interface ChatState {
   configure: (id: string, patch: Partial<Pick<ChatThreadConfig, 'provider' | 'model' | 'effort' | 'mode' | 'plan' | 'cwd'>>) => Promise<void>;
   remove: (id: string) => Promise<boolean>;
   stopIdle: () => Promise<void>;
+  /** Nothing of the person's is in that chat yet, so no list shows it. */
+  isBlank: (id: string) => boolean;
+  /** The chat with nothing in it that is there already, of `cwd` when one is named. */
+  blankChat: (cwd?: string) => string | null;
   setError: (id: string, message: string) => void;
   dismissError: (id: string) => void;
   handleEvent: (event: ChatEvent) => void;
 }
 
-let wired: (() => void) | null = null;
 const draftTimers = new Map<string, number>();
 const attachmentUploads = new Map<string, Promise<ChatDraftAttachment>>();
 function releaseAttachmentPreviews(attachments: readonly ChatDraftAttachment[]): void {
@@ -141,27 +179,33 @@ function readUploadFile(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
-let providersInFlight: Promise<ChatProviderCapabilities[]> | null = null;
-
 const PROVIDERS_CACHE_KEY = 'spale.chat-providers.v1';
-function loadCachedProviders(): { providers: ChatProviderCapabilities[]; at: number } {
+function loadCachedProviders(key: string): { providers: ChatProviderCapabilities[]; at: number } {
   try {
-    const raw = localStorage.getItem(PROVIDERS_CACHE_KEY);
+    const raw = localStorage.getItem(key);
     const value = raw ? JSON.parse(raw) : null;
     if (value && Array.isArray(value.providers) && typeof value.at === 'number')
       return { providers: value.providers as ChatProviderCapabilities[], at: value.at };
   } catch { }
   return { providers: [], at: 0 };
 }
-function saveCachedProviders(providers: ChatProviderCapabilities[]): void {
+function saveCachedProviders(key: string, providers: ChatProviderCapabilities[]): void {
   try {
     const text = JSON.stringify({ providers, at: Date.now() });
-    if (text.length <= 256 * 1024) localStorage.setItem(PROVIDERS_CACHE_KEY, text);
+    if (text.length <= 256 * 1024) localStorage.setItem(key, text);
   } catch { }
 }
-const cachedProviders = loadCachedProviders();
 
-export const useChatStore = create<ChatState>()((rawSet, get) => {
+export function createChatStore(source: ChatSource) {
+  const { api, preferences: { beginChatPreferenceChange, rememberChatPreferences }, ofProject, providersKey, drafts: ownDrafts } = source;
+  const cachedProviders = loadCachedProviders(providersKey);
+  let wired: (() => void) | null = null;
+  /** What each running turn's chat had written before it. */
+  const turnFrom = new Map<string, number>();
+  let projectWired: (() => void) | null = null;
+  let providersInFlight: Promise<ChatProviderCapabilities[]> | null = null;
+  const currentProjectId = (): string | null => (ofProject ? openProjectId() : null);
+  return create<ChatState>()((rawSet, get) => {
   const set: typeof rawSet = (partial: any, replace?: any) => rawSet((state: ChatState) => {
     const patch = typeof partial === 'function' ? partial(state) : partial;
     const ids = deletedIds;
@@ -180,6 +224,7 @@ export const useChatStore = create<ChatState>()((rawSet, get) => {
   threads: {},
   items: {},
   moreItems: {},
+  turnTokens: {},
   drafts: {},
   attachments: {},
   outgoing: {},
@@ -194,7 +239,7 @@ export const useChatStore = create<ChatState>()((rawSet, get) => {
   listError: '',
 
   wire: () => {
-    if (!projectWired) {
+    if (!projectWired && ofProject) {
       let listed = currentProjectId();
       projectWired = useProjectStore.subscribe(state => {
         const next = state.currentProject?.metadata.id ?? null;
@@ -205,9 +250,7 @@ export const useChatStore = create<ChatState>()((rawSet, get) => {
       });
     }
     if (wired) return;
-    const subscribe = window.spalestudio?.onChatEvent;
-    if (typeof subscribe !== 'function') return;
-    wired = subscribe(event => { get().handleEvent(event); });
+    wired = source.listen(event => { get().handleEvent(event); });
   },
 
   loadProviders: async (force = false) => {
@@ -220,7 +263,7 @@ export const useChatStore = create<ChatState>()((rawSet, get) => {
         const result = await api('providers', {});
         const providers = Array.isArray(result.providers) ? (result.providers as ChatProviderCapabilities[]) : [];
         set({ providers, providersAt: Date.now(), providersLoading: false });
-        saveCachedProviders(providers);
+        saveCachedProviders(providersKey, providers);
         return providers;
       } catch (error) {
         set({ providersLoading: false });
@@ -255,8 +298,8 @@ export const useChatStore = create<ChatState>()((rawSet, get) => {
       if (!thread || thread.id !== id) throw new Error('This chat could not be read.');
       const key = chatDraftKey(id);
       let draftError = '';
-      try { observeAgentDraftRevision(key, thread.draftRevision); } catch (error) { draftError = errorText(error); }
-      const pending = pendingDrafts.get(key);
+      if (!ownDrafts) { try { observeAgentDraftRevision(key, thread.draftRevision); } catch (error) { draftError = errorText(error); } }
+      const pending = ownDrafts ? { value: ownDrafts.get(id), error: '' } : pendingDrafts.get(key);
       set(state => ({
         threads: { ...state.threads, [id]: summaryOf(thread) },
         items: { ...state.items, [id]: thread.items.slice(-CHAT_ITEMS_IN_MEMORY) },
@@ -301,10 +344,10 @@ export const useChatStore = create<ChatState>()((rawSet, get) => {
 
   setDraft: (id, value) => {
     if (deleted(id)) return;
-    const key = chatDraftKey(id);
-    pendingDrafts.set(key, { value });
+    if (ownDrafts) ownDrafts.set(id, value); else pendingDrafts.set(chatDraftKey(id), { value });
     const tooLong = draftByteLength(value) > MAX_AGENT_DRAFT_BYTES;
     set(state => ({ drafts: { ...state.drafts, [id]: { value, loaded: state.drafts[id]?.loaded ?? false, error: tooLong ? 'Draft exceeds 16 KiB. Shorten it before saving or sending.' : '' } } }));
+    if (ownDrafts) return;
     const timer = draftTimers.get(id);
     if (timer) window.clearTimeout(timer);
     draftTimers.set(id, window.setTimeout(() => { draftTimers.delete(id); void get().persistDraft(id); }, CHAT_DRAFT_DEBOUNCE_MS));
@@ -344,7 +387,7 @@ export const useChatStore = create<ChatState>()((rawSet, get) => {
     const thread = result.thread as ChatThread;
     if (!thread?.id) throw new Error('The chat could not be created.');
     const key = chatDraftKey(thread.id);
-    try { observeAgentDraftRevision(key, thread.draftRevision ?? 0); } catch { }
+    if (!ownDrafts) { try { observeAgentDraftRevision(key, thread.draftRevision ?? 0); } catch { } }
     set(state => ({
       threads: { ...state.threads, [thread.id]: summaryOf(thread) },
       items: { ...state.items, [thread.id]: thread.items ?? [] },
@@ -445,7 +488,7 @@ export const useChatStore = create<ChatState>()((rawSet, get) => {
           threads: s.threads[id] ? { ...s.threads, [id]: { ...s.threads[id], status: 'running', hasContent: true, lastError: null } } : s.threads,
         }));
         if ((get().drafts[id]?.value ?? '') === text) {
-          pendingDrafts.set(key, { value: '' });
+          if (ownDrafts) ownDrafts.set(id, ''); else pendingDrafts.set(key, { value: '' });
           set(s => ({ drafts: { ...s.drafts, [id]: { value: '', loaded: true, error: '' } } }));
           void get().persistDraft(id);
         }
@@ -532,6 +575,16 @@ export const useChatStore = create<ChatState>()((rawSet, get) => {
     try { await api('stopIdle', {}); } catch { }
   },
 
+  isBlank: id => {
+    const s = get(), thread = s.threads[id];
+    return !!thread?.blank && thread.status === 'idle' && !thread.hasContent && !s.outgoing[id] && !s.attachments[id]?.length
+      && !(s.drafts[id]?.loaded ? s.drafts[id].value : ownDrafts?.get(id));
+  },
+  blankChat: cwd => {
+    const s = get();
+    return sortedChatThreads(s.threads).find(thread => s.isBlank(thread.id) && (!cwd || placeKey(thread.cwd) === placeKey(cwd)))?.id ?? null;
+  },
+
   setError: (id, message) => set(s => ({ errors: { ...s.errors, [id]: message } })),
   dismissError: id => set(s => {
     const errors = { ...s.errors, [id]: '' };
@@ -544,8 +597,11 @@ export const useChatStore = create<ChatState>()((rawSet, get) => {
       case 'thread': {
         const thread = event.thread;
         if (!thread?.id) return;
-        if (thread.projectId && thread.projectId !== currentProjectId()) return;
-        set(s => ({ threads: { ...s.threads, [thread.id]: thread } }));
+        if (ofProject && thread.projectId && thread.projectId !== currentProjectId()) return;
+        set(s => {
+          const from = turnFrom.get(thread.id), wrote = from === undefined ? 0 : (thread.usage?.outputTokens ?? 0) - from;
+          return { threads: { ...s.threads, [thread.id]: thread }, ...(wrote > 0 && wrote !== s.turnTokens[thread.id] ? { turnTokens: { ...s.turnTokens, [thread.id]: wrote } } : {}) };
+        });
         return;
       }
       case 'item':
@@ -570,7 +626,7 @@ export const useChatStore = create<ChatState>()((rawSet, get) => {
           const thread = s.threads[threadId];
           if (thread) {
             const waiting = event.type === 'approval' && !item.approval?.decision;
-            patch.threads = { ...s.threads, [threadId]: { ...thread, hasContent: true, updatedAt: Math.max(thread.updatedAt, item.createdAt || 0), ...(waiting ? { status: 'waiting' as const } : {}) } };
+            patch.threads = { ...s.threads, [threadId]: { ...thread, hasContent: true, blank: false, updatedAt: Math.max(thread.updatedAt, item.createdAt || 0), ...(waiting ? { status: 'waiting' as const } : {}) } };
           }
           return patch;
         });
@@ -592,9 +648,11 @@ export const useChatStore = create<ChatState>()((rawSet, get) => {
       }
       case 'turn': {
         const { threadId, turnId, status, usage, error } = event;
+        if (status === 'started') turnFrom.set(threadId, get().threads[threadId]?.usage?.outputTokens ?? 0); else turnFrom.delete(threadId);
         set(s => {
           const thread = s.threads[threadId];
           const patch: Partial<ChatState> = {};
+          if (s.turnTokens[threadId]) { patch.turnTokens = { ...s.turnTokens }; delete patch.turnTokens[threadId]; }
           if (thread) {
             const ended = status !== 'started';
             patch.threads = {
@@ -625,6 +683,7 @@ export const useChatStore = create<ChatState>()((rawSet, get) => {
         const timer = draftTimers.get(threadId);
         if (timer) { window.clearTimeout(timer); draftTimers.delete(threadId); }
         pendingDrafts.delete(chatDraftKey(threadId));
+        ownDrafts?.set(threadId, '');
         set(s => {
           const threads = { ...s.threads }; delete threads[threadId];
           const items = { ...s.items }; delete items[threadId];
@@ -648,6 +707,20 @@ export const useChatStore = create<ChatState>()((rawSet, get) => {
     }
   },
 });
+});
+}
+export type ChatStore = ReturnType<typeof createChatStore>;
+
+/** The chats of this computer. */
+export const useChatStore = createChatStore({
+  api,
+  listen: take => {
+    const subscribe = window.spalestudio?.onChatEvent;
+    return typeof subscribe === 'function' ? subscribe(take) : null;
+  },
+  preferences: chatPreferencesHere,
+  ofProject: true,
+  providersKey: PROVIDERS_CACHE_KEY,
 });
 
 export const chatUsageOf = (thread: ChatThreadSummary | undefined): ChatUsage | null => thread?.usage ?? null;

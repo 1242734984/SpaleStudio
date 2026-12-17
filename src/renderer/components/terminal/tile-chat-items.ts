@@ -1,6 +1,7 @@
 import type { ChatItem } from '../../../shared/chat-types';
 import { parseHandoff } from './tile-handoff-format';
 import { toolInputCode } from '../chat/tool-code';
+import { plainCommand } from '../chat/tool-runs';
 
 
 /**
@@ -101,7 +102,7 @@ export function describeTool(name: string, body: string, cwd: string | undefined
   const text = (key: string): string | undefined => { const value = inputField(body, input, key); return typeof value === 'string' && value.trim() ? value : undefined; };
   const firstLine = (value: string) => value.split(/\r?\n/)[0].slice(0, 160);
   const command = toolCommand(name, body, input);
-  if (command) return { kind: 'command', title: firstLine(command), detail: '' };
+  if (command) return { kind: 'command', title: firstLine(plainCommand(command)), detail: firstLine(text('description') ?? '') };
   if (name === 'apply_patch') {
     const files = [...body.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(match => match[1].trim());
     return { kind: 'tool', title: 'Edit', detail: files.length === 1 ? relative(files[0], cwd) : files.length ? `${files.length} files` : '' };
@@ -221,7 +222,7 @@ function buildItems(messages: readonly HistoryMessage[], cwd: string | undefined
   let using: ModelInUse | null = null;
   let turnStart: number | null = null;
   messages.forEach((message, index) => {
-    const base = { id: message.id, createdAt: 0, seq: index, streaming: false };
+    const base = { id: message.id, createdAt: message.time ?? 0, seq: index, streaming: false };
     if (message.model) {
       const next: ModelInUse = { model: message.model, effort: message.effort ?? using?.effort };
       const label = using ? switchLabel(using, next) : null;

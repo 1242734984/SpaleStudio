@@ -5,20 +5,21 @@ const module_ = String.raw `
 import React from 'react';import {createRoot} from 'react-dom/client';
 import '/styles/tokens.css';import '/styles/themes.css';import '/styles/global.css';import '/styles/components.css';import '/styles/terminal.css';import '/styles/folder-picker.css';
 import '@xterm/xterm/css/xterm.css';
-const f=window.__fixture={calls:[],events:[]};
+const f=window.__fixture={calls:[],events:[],hear:new Set(),emit:e=>[...f.hear].forEach(l=>l(e))};
 const now=Date.now();
 const sess=(id,name,cliId,state,ws,cwd='C:\\work\\harbour')=>({id,name,cliId,kind:cliId?'agent':'terminal',state,cwd,workspaceId:ws,question:state==='asking'?'Run npm test?':null});
 f.sessions=[sess('h1','Rey','claude','working','s1'),sess('h2','Pip','codex','asking','s1'),sess('h3','Shell',null,'idle','s1'),sess('h9','Sol','gemini','idle','s2')];
 f.spaces=[{id:'s1',name:'Harbour notes',sessionIds:['h1','h2','h3']},{id:'s2',name:'Second one',sessionIds:['h9']}];
 const screen=n=>'\x1b[38;5;209m● \x1b[0m\x1b[1m'+n+'\x1b[0m\r\n\r\n  Reading the notes of the harbour, then the plan for the week.\r\n\r\n\x1b[32m+\x1b[0m const boats = await list();\r\n\x1b[31m-\x1b[0m const boats = [];\r\n\r\n> ';
 const base={getSettings:async()=>null,
- remoteConnect:async()=>({}),onRemoteEvent:cb=>{f.emit=e=>cb({computer:'Harbour',event:e});return()=>{};},
+ remoteConnect:async()=>({}),onRemoteEvent:cb=>{const l=e=>cb({computer:'Harbour',event:e});f.hear.add(l);return()=>f.hear.delete(l);},
  showConfirmDialog:async()=>true,
  sshAgentClis:async()=>['claude','codex','gemini'],
  sshFilesList:async(reach,key,path)=>{f.calls.push(['files',path]);const at=path||'/C:/Users/me';return{path:at,entries:[{name:'Documents',dir:true,size:0},{name:'harbour',dir:true,size:0},{name:'.config',dir:true,size:0},{name:'note.txt',dir:false,size:3}]};},
  remoteCall:async(name,method,params)=>{f.calls.push([method,params]);
   if(method==='sessions.list')return{sessions:f.sessions};if(method==='workspaces.list')return{workspaces:f.spaces};
   if(method==='overview')return{swarms:[{workspaceId:'w9',name:'Docs crew',status:'running',agents:[{id:'a',label:'Lead'},{id:'b',label:'Builder'}]}],chats:[{id:'c1',title:'Plan the week',provider:'claude',status:'idle'},{id:'c2',title:'Boat names',provider:'codex',status:'running'}]};
+  if(method==='chat.read'&&params.id!=='c1')throw new Error('No such chat.');if(['chat.watch','chat.unwatch','chat.threads','chat.accounts','chat.limits','chat.commands','chat.files'].includes(method))throw new Error('Error: This SpaleStudio does not do that.');
   if(method==='chat.read')return{id:params.id,title:'Plan the week',status:'idle',items:[{id:'1',kind:'user',text:'What is first on Monday?'},{id:'2',kind:'assistant',text:'The harbour walk, then the paint order.'}]};
   if(method==='create.options')return{providers:[{id:'claude',name:'Claude'}],folders:['C:\\work\\harbour'],roles:['coordinator','builder'],clis:[{id:'claude',name:'Claude'}],shells:[{id:'powershell',label:'Windows PowerShell',default:true}]};
   if(method==='terminal.watch'&&!f['seen'+params.sessionId]){f['seen'+params.sessionId]=1;setTimeout(()=>f.emit({kind:'terminal',sessionId:params.sessionId,screen:screen(f.sessions.find(s=>s.id===params.sessionId)?.name),cols:100,rows:30}),20);return true;}
@@ -89,10 +90,10 @@ void inBrowser({ name: 'remote-page', port: 5292, module: module_, viewport: [12
   await check('Cancelled, nothing is asked of it', `__fixture.did('workspaces.rename').length===${before}`);
 
   await evaluate(press(button('.rst-views', 'Chats')));
-  await settle(`document.querySelectorAll('.rst-list button').length===2`);
-  await evaluate(press(`document.querySelector('.rst-list button')`));
-  await settle(`document.querySelector('.rst-main').textContent.includes('The harbour walk')`);
-  await check('Its chats are read and answered there', `document.querySelector('.rst-detail-hd b').textContent==='Plan the week'&&!!document.querySelector('.rst-compose textarea')`);
+  await settle(`document.querySelectorAll('.rst .cth-row').length===2`);
+  await evaluate(`__fixture.page.getState().go({kind:'chat',id:'c1'});true`);
+  await settle(`document.querySelector('.rst .chat-transcript')?.textContent.includes('The harbour walk')`);
+  await check('Its chats are SpaleChat, with what is written there and the composer to answer', `[...document.querySelectorAll('.rst .cth-row')].some(n=>n.textContent.includes('Plan the week'))&&!!document.querySelector('.rst .asg-composer textarea')`);
   await shot('chat', '.rst');
   await evaluate(`__fixture.page.getState().go({kind:'new',what:'swarm'});true`);
   await settle(`!!document.querySelector('.rst-form')`);

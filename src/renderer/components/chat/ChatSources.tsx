@@ -2,7 +2,7 @@ import React, { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
 import { BookOpen, RotateCcw, X } from 'lucide-react';
 import { openUrl } from '../../lib/browser/open-url';
-import { useChatStore } from '../../stores/chat-store';
+import { useChatHost } from '../../lib/chat-host';
 
 
 export interface ChatSource {
@@ -95,6 +95,7 @@ export const SourceChips: React.FC<{ sources: ChatSource[] }> = ({ sources }) =>
 };
 
 export const RetryAnswer: React.FC<{ threadId: string; text: string }> = ({ threadId, text }) => {
+  const { store: useChatStore } = useChatHost();
   const thread = useChatStore(state => state.threads[threadId]);
   const providers = useChatStore(state => state.providers);
   const busy = useChatStore(state => !!state.busy[threadId]);

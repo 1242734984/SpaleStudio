@@ -93,6 +93,26 @@ module.exports = async function runTileMode({client,check,until,delay,results}) 
   await retype('manual');
   await check('typed again in manual mode: nothing automatic is kept', `__fixture.tile()===${JSON.stringify(tile({autoAccept:false,permission:null}))}`);
 
+  // A conversation that is continued has its own name in the title from the start, never `Claude Code` (2.1.351).
+  const proceed = async (mode) => {
+    await client.evaluate(`__fixture.output('\\x1b]0;\\x07\\x1b[2J\\x1b[HPS> ');__fixture.frames()`); await delay(SETTLED);
+    await client.evaluate('__fixture.shell()');
+    await client.evaluate(`__fixture.output('\\x1b]0;Three boats\\x07');__fixture.agent();__fixture.output('\\x1b]0;\\u2733 Three boats\\x07');__fixture.frames()`);
+    await show(line[mode]);
+  };
+  await proceed('auto');
+  await check('a continued conversation in auto mode: the tile keeps auto', `__fixture.kind()==='agent'&&__fixture.tile()===${JSON.stringify(tile({autoAccept:false,permission:'auto'}))}`);
+  await show(line.skip);
+  await check('changed to bypass in it: the tile keeps bypass', `__fixture.tile()===${JSON.stringify(tile({autoAccept:true,permission:null}))}`);
+  await show(line.manual);
+  await check('changed to manual in it: manual is known, not just unsaid', `__fixture.tile()===${JSON.stringify(tile({autoAccept:false,permission:null}))}&&__fixture.store.getState().sessions.find(x=>x.id===__fixture.session.id).modeRead===true`);
+  await client.evaluate(`__fixture.output('\\x1b]0;\\x07\\x1b[2J\\x1b[HPS> ');__fixture.frames()`); await delay(SETTLED);
+  await client.evaluate('__fixture.shell()');
+  await client.evaluate(`__fixture.output('\\x1b]0;* notes.txt\\x07');__fixture.frames()`);
+  await client.evaluate(`__fixture.output('\\x1b[2J\\x1b[Hnotes about boats');__fixture.frames()`); await delay(SETTLED);
+  await check('another program with a title like that is not taken for Claude Code', `(async()=>(await import('/lib/agent-screen.ts')).useAgentScreenStore.getState().byId[__fixture.session.id]===undefined)()`);
+  await retype('manual');
+
   // A working agent redraws without a pause: Shift+Tab is kept while it works, not only once it is done.
   await show(line.skip);
   await client.evaluate(`(()=>{const f=__fixture;let n=0;f.busy=setInterval(()=>f.claude(${JSON.stringify(line.auto + ' · esc to interrupt')},{above:['  Working… '+(++n)]}),80);})()`);
@@ -104,14 +124,14 @@ module.exports = async function runTileMode({client,check,until,delay,results}) 
   await client.evaluate(`(()=>{const f=__fixture;f.told=[];window.spalestudio.workspaceTerminalMode=async(...args)=>{f.told.push(args);return true;};
     f.store.setState(s=>({sessions:s.sessions.map(x=>x.id===f.session.id?{...x,workspaceId:'space-one',historyKey:'key-one'}:x)}));})()`);
   await show(line.skip); await delay(700);
-  await check('the saved Space is told of bypass', `JSON.stringify(__fixture.told)==='[["space-one","key-one",{"autoAccept":true}]]'`);
+  await check('the saved Space is told of bypass', `JSON.stringify(__fixture.told)==='[["space-one","key-one",{"autoAccept":true,"modeRead":true}]]'`);
   await client.evaluate('__fixture.told.length=0');
   for (const mode of ['manual','edits']) { await client.evaluate(`__fixture.claude(${JSON.stringify(line[mode])});__fixture.frames()`); await delay(360); }
   await show(line.auto); await delay(700);
-  await check('passing through the modes writes only the one it stays in', `JSON.stringify(__fixture.told)==='[["space-one","key-one",{"autoAccept":false,"permission":"auto"}]]'`);
+  await check('passing through the modes writes only the one it stays in', `JSON.stringify(__fixture.told)==='[["space-one","key-one",{"autoAccept":false,"permission":"auto","modeRead":true}]]'`);
   await client.evaluate('__fixture.told.length=0');
   await retype('manual'); await delay(700);
-  await check('claude typed again in manual mode: the saved Space does not keep the mode before it', `JSON.stringify(__fixture.told)==='[["space-one","key-one",{"autoAccept":false}]]'`);
+  await check('claude typed again in manual mode: the saved Space does not keep the mode before it', `JSON.stringify(__fixture.told)==='[["space-one","key-one",{"autoAccept":false,"modeRead":true}]]'`);
 
   // Claude Code on another computer runs inside a terminal here.
   await client.evaluate(`__fixture.store.setState(s=>({sessions:s.sessions.map(x=>x.id===__fixture.session.id?{...x,type:'terminal',cliId:undefined,ssh:{computer:'one',cli:'claude'},autoAccept:true,permission:undefined}:x)}))`);
@@ -120,6 +140,19 @@ module.exports = async function runTileMode({client,check,until,delay,results}) 
   await client.evaluate(`__fixture.store.setState(s=>({sessions:s.sessions.map(x=>x.id===__fixture.session.id?{...x,ssh:undefined,permission:undefined}:x)}))`);
   await show(line.skip);
   await check('a plain terminal keeps no mode', `__fixture.tile()===${JSON.stringify(tile({autoAccept:false,permission:null}))}`);
+
+  // Continued after a restart: a mode that was never read is the one Claude Code wrote down last, a mode that was read stays.
+  await client.evaluate(`(async()=>{const {withLastMode}=await import('/lib/agent-mode-memory.ts');const asked=[];
+    __fixture.last=async(saved,says)=>{const kept=await withLastMode(saved,'conversation-one',async id=>{asked.push(id);return says;});
+      return JSON.stringify([!!kept.autoAccept,kept.permission??null,asked.splice(0).length]);};})()`);
+  const last = (name, saved, says, want) => check(name, `(async()=>await __fixture.last(${JSON.stringify(saved)},${JSON.stringify(says)})===${JSON.stringify(JSON.stringify(want))})()`);
+  await last('never read, last in auto: continued in auto', { cliId: 'claude' }, 'auto', [false, 'auto', 1]);
+  await last('never read, last in bypass: continued in bypass', { cliId: 'claude' }, 'bypassPermissions', [true, null, 1]);
+  await last('never read, last in accept edits: continued so', {}, 'acceptEdits', [false, 'edits', 1]);
+  await last('never read, last in manual or plan: continued in manual', { cliId: 'claude' }, 'plan', [false, null, 1]);
+  await last('read as manual: the conversation is not asked', { cliId: 'claude', modeRead: true }, 'auto', [false, null, 0]);
+  await last('kept as accept edits: nor here', { cliId: 'claude', permission: 'edits' }, 'bypassPermissions', [false, 'edits', 0]);
+  await last('another CLI has no such record', { cliId: 'codex' }, 'auto', [false, null, 0]);
 
   assert.deepEqual(results.errors, [], 'No browser runtime exceptions');
   assert.deepEqual(results.failures, [], 'All tile mode assertions passed');

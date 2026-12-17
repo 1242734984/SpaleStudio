@@ -44,6 +44,9 @@
   ],
   "view": [
    "MemoryPanel.tsx"
+  ],
+  "message": [
+   "MessageState.tsx"
   ]
  },
  "Write": {

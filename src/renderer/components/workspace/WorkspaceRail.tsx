@@ -22,7 +22,7 @@ import { useDockStore } from '../../stores/dock-store';
 import { useToastStore } from '../../stores/toast-store';
 import { useTerminalStore, buildGridLayout } from '../../stores/terminal-store';
 import { useCliCapsStore } from '../../stores/cli-caps-store';
-import { spacePermissionFor, spacePermissionLaunch } from '../../lib/agent-launch-options';
+import { permissionFields, spacePermissionFor, spacePermissionLaunch } from '../../lib/agent-launch-options';
 import { rememberedSkipPermissions, rememberSkipPermissions, rememberedSpaceApproval, rememberSpaceApproval, type SpaceApproval } from '../../lib/skip-permissions-memory';
 import { recentSpaceFolderChoices, rememberSpaceFolder } from '../../lib/recent-space-folders';
 import { useEnhancedWorkspaceStore, captureWorkspaceProjectContext, freeSpaceName, spaceNameError, type WorkspaceApplyContext } from '../../stores/enhanced-workspace-store';
@@ -516,7 +516,7 @@ export const WorkspaceRail: React.FC = () => {
     const session = await createAgentSession({ cwd, cli, signal, onPreparationProgress,
       ...(flags ? { launchArgs: flags.args, env: flags.env } : {}) }, true);
     if (level !== 'ask') {
-      const patch = level === 'skip' ? { autoAccept: true } : { permission: level };
+      const patch = permissionFields(level);
       Object.assign(session, patch);
       useTerminalStore.setState((s) => ({ sessions: s.sessions.map((x) => (x.id === session.id ? { ...x, ...patch } : x)) }));
     }

@@ -272,8 +272,10 @@ impl ChatRuntime {
                     .as_i64()
                     .filter(|v| *v >= 0)
                     .ok_or("A saved draft revision is required")?;
-                let sealed = crate::session_history::protect_draft(draft)
-                    .ok_or("Draft encryption unavailable; keep the editor open")?;
+                // No text is kept as nothing, so that a chat with nothing in it can be told from one with a draft.
+                let sealed = if draft.is_empty() { Vec::new() } else {
+                    crate::session_history::protect_draft(draft).ok_or("Draft encryption unavailable; keep the editor open")?
+                };
                 let revision = store::set_draft_at(&self.path, id, &sealed, revision)?;
                 Ok(json!({ "ok": true, "draftRevision": revision }))
             }

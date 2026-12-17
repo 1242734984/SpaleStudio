@@ -29,6 +29,7 @@ export function applySavedTerminalIdentity(session: TerminalSession, config: Spv
   session.conversationId = config.conversationId;
   session.autoAccept = config.autoAccept || false;
   session.permission = config.permission;
+  session.modeRead = config.modeRead;
   session.guiMode = config.guiMode === true;
   if (typeof config.chatDeck === 'number' && Number.isInteger(config.chatDeck) && config.chatDeck >= 0) session.chatDeck = config.chatDeck;
   else delete session.chatDeck;
@@ -38,6 +39,7 @@ export function applySavedTerminalIdentity(session: TerminalSession, config: Spv
     session.agentId = undefined; session.agentAvatar = undefined; session.conversationId = undefined;
     session.autoAccept = false;
     session.permission = undefined;
+    session.modeRead = undefined;
     delete session.chatDeck;
     if (session.type === 'terminal') session.name = 'Terminal';
   }

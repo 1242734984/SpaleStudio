@@ -18,6 +18,7 @@ import { remoteGitMethods } from './remote-git';
 import { projectFolder, remoteFileMethods, type ProjectFolder } from './remote-files';
 import { remoteAgentMethods } from './remote-agent';
 import { outsideBridge, remoteBridgeMethods } from './remote-bridge';
+import { chatListed, remoteChatMethods } from './remote-chat';
 import { useEnhancedWorkspaceStore } from '../stores/enhanced-workspace-store';
 import { offscreenSerializer, offscreenTerminal } from './offscreen-screens';
 import { detectShellsOnce } from './detected-shells';
@@ -207,7 +208,8 @@ const methods: Record<string, (p: Params, conn: number) => Promise<unknown> | un
   overview: async () => {
     const swarms = Object.values(useSwarmStore.getState().swarms).map((s) => ({ ...safeSwarm(s), messages: undefined }));
     const chats = await appCall('chatThreads', 'list', { limit: 100 }).catch(() => null);
-    return { swarms, chats: Array.isArray(chats?.threads) ? chats.threads : Array.isArray(chats) ? chats : [] };
+    const listed = Array.isArray(chats?.threads) ? chats.threads : Array.isArray(chats) ? chats : [];
+    return { swarms, chats: listed.filter(chatListed) };
   },
 
   'swarm.read': (p) => {
@@ -249,6 +251,7 @@ const methods: Record<string, (p: Params, conn: number) => Promise<unknown> | un
   },
 
   ...remoteSessionMethods({ push: sendTo, requireFolder, features: () => remoteFeatures(Object.keys(methods)) }),
+  ...remoteChatMethods({ push: sendTo, projectFolder: requireProjectFolder, knownFolders }),
   ...remoteStudioMethods(sendTo),
   ...remoteGitMethods({ folder: requireProjectFolder }),
   ...remoteFileMethods({ folder: requireProjectFolder }),

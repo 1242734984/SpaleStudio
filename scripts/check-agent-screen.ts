@@ -9,7 +9,7 @@ async function main() {
   const { Terminal } = await import('@xterm/xterm');
   const screen = await import('../src/renderer/lib/agent-screen');
   const {
-    statusSignal, claudeTitle, readCodexScreen, readClaudeHeader, readClaudeEffort, readClaudeMode, readOpenCodeLine, readOpenCodeScreen,
+    statusSignal, claudeTitle, readCodexScreen, readClaudeHeader, readClaudeEffort, readClaudeMode, readClaudeWork, readOpenCodeLine, readOpenCodeScreen,
     useAgentScreenStore, watchAgentScreen, unwatchAgentScreen, forgetAgentScreen,
   } = screen;
 
@@ -31,6 +31,9 @@ async function main() {
   says('nor is a question', statusSignal('?'), null);
   says('Claude Code\'s title as it starts', claudeTitle('Claude Code'), 'start');
   says('its title while it runs', claudeTitle('\u2733 Claude Code'), 'running');
+  says('a continued conversation has its own name there', claudeTitle('\u2733 Three boats'), 'maybe');
+  says('also while it works', claudeTitle('\u2802 Three boats'), 'maybe');
+  says('a name alone says nothing', claudeTitle('Three boats'), null);
   says('its empty title as it leaves', claudeTitle(''), 'left');
   says('a shell\'s title is not Claude Code\'s', claudeTitle('me@lab-pc: ~/Claude Code'), null);
 
@@ -103,6 +106,14 @@ async function main() {
     readClaudeEffort([rule(120), '>  ', rule(120), '  ● high · /effort'], 120, false), undefined);
   says('Claude Code: a level it does not have says nothing',
     readClaudeEffort([rule(120), '>  ', rule(120), right(footer, '● turbo · /effort', 120)], 120, false), undefined);
+
+  // What its line over the box says while it works.
+  const working = (line: string) => ['● Read(src/app.ts)', '', line, '', rule(120), '❯ ', rule(120), footer];
+  says('Claude Code: how long it works and how many tokens it wrote', readClaudeWork(working('✻ Pondering… (1m 12s · ↓ 1.2k tokens · esc to interrupt)')), { seconds: 72, tokens: '1.2k' });
+  says('Claude Code: only the clock', readClaudeWork(working('· Running tests… (8s)')), { seconds: 8 });
+  says('Claude Code: hours, and a row cut at the edge', readClaudeWork(working('✶ Writing… (1h 2m 3s · ↑ 340 tok')), { seconds: 3723 });
+  says('Claude Code: a line that says no more than that it works', readClaudeWork(working('✢ Thinking…')), {});
+  says('Claude Code: done is not working', readClaudeWork(working('✻ Worked for 1m 12s')), null);
 
   // Claude Code 2.1.345's mode line, as it drew it under its box (real screens, started with each mode's flag and
   // moved through them with Shift+Tab, 120 and 60 columns).

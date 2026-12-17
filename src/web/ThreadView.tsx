@@ -69,12 +69,12 @@ export const ChatThreadView: React.FC<{ id: string }> = ({ id }) => {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
-  const [pending, setPending] = useState<{ text: string; at: number } | null>(null);
+  const [pending, setPending] = useState<{ text: string; at: number; had: number } | null>(null);
+  const saidBefore = (text: string) => items.filter((item) => item.kind === 'user' && item.text.trim() === text.trim()).length;
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
-    if (!pending) return;
-    if (items.some((item) => item.kind === 'user' && item.text.trim() === pending.text.trim()) || Date.now() - pending.at > 60_000) setPending(null);
+    if (pending && (saidBefore(pending.text) > pending.had || Date.now() - pending.at > 60_000)) setPending(null);
   }, [items, pending]);
   const pendingRow = useMemo<ChatPendingSend | undefined>(() => (pending ? {
     item: { id: 'web-chat-pending', kind: 'user', text: pending.text, createdAt: pending.at, seq: Number.MAX_SAFE_INTEGER, streaming: false, attachments: [] },
@@ -82,8 +82,8 @@ export const ChatThreadView: React.FC<{ id: string }> = ({ id }) => {
   } : undefined), [pending]);
   const busy = status === 'running' || status === 'waiting';
   const deliver = async (text: string) => {
-    await webCall('chat.send', { id, text });
-    if (alive.current) setPending({ text, at: Date.now() });
+    setPending({ text, at: Date.now(), had: saidBefore(text) });
+    try { await webCall('chat.send', { id, text }); } catch (failure) { if (alive.current) setPending(null); throw failure; }
     void read();
   };
   const heldKey = `web-chat:${id}`;
@@ -97,12 +97,11 @@ export const ChatThreadView: React.FC<{ id: string }> = ({ id }) => {
     const text = draft.trim();
     if (!text || sending) return;
     if (busy) { holdMessage(heldKey, text); setDraft(''); return; }
-    setSending(true); setSendError('');
+    setSending(true); setSendError(''); setDraft('');
     try {
       await deliver(text);
-      if (alive.current) setDraft('');
     } catch (failure) {
-      if (alive.current) setSendError(reason(failure));
+      if (alive.current) { setDraft((current) => (current ? `${text}\n${current}` : text)); setSendError(reason(failure)); }
     } finally {
       if (alive.current) setSending(false);
     }
@@ -124,7 +123,7 @@ export const ChatThreadView: React.FC<{ id: string }> = ({ id }) => {
                 <h2>{!chat && !problem ? 'Loading the conversation…' : title}</h2>
                 <p>{problem ? `The conversation could not be read: ${problem}` : 'A SpaleChat conversation. What you send here is sent there.'}</p>
               </div>
-              : <ChatTranscript items={items} pending={pendingRow} status={status} onApprove={() => {}} bottomInset={12} />}
+              : <ChatTranscript items={items} pending={pendingRow} status={status} onApprove={() => {}} bottomInset={12} receipts="answered" />}
             <div className="chat-thread-layout__composer">
               {status === 'waiting' && <p className="web-note">This chat waits for an answer to a question. Answer it in SpaleStudio.</p>}
               {status === 'error' && summary?.lastError && <p className="web-note">{summary.lastError}</p>}

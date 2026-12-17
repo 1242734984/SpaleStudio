@@ -87,6 +87,11 @@ fn resting() -> &'static Mutex<Resting> {
     RESTING.get_or_init(Default::default)
 }
 
+/// Where one computer's row goes the moment it is known, so that a slow computer holds back only itself.
+type Heard = Box<dyn Fn(&Value) + Send + Sync>;
+static HEARD: OnceLock<Heard> = OnceLock::new();
+pub fn set_heard(heard: impl Fn(&Value) + Send + Sync + 'static) { let _ = HEARD.set(Box::new(heard)); }
+
 fn visit(way: &Way, again: bool) -> (&'static str, Seen) {
     let at = &way.tries[0];
     let key = format!("{}@{}:{}", at["user"].as_str().unwrap_or_default(), at["host"].as_str().unwrap_or_default(), at["port"]);
@@ -115,6 +120,17 @@ fn row_of(way: &Way) -> Value {
     row
 }
 
+fn filled(row: &mut Value, state: &str, seen: Seen) {
+    row["state"] = json!(state);
+    row["spaces"] = json!(seen.spaces);
+    row["chats"] = json!(seen.chats);
+    if !seen.version.is_empty() { row["version"] = json!(seen.version); }
+    if !seen.computer.is_empty() && row["known"].is_object() { row["name"] = json!(seen.computer); }
+}
+
+/// One that is not saved is only shown when its SpaleStudio answers.
+fn shows(row: &Value) -> bool { row["known"].is_null() || row["state"] == "on" }
+
 /// `otherSpaces`: every saved computer, what it is doing now and what is open there, and after them the ones that an
 /// ssh from here got in to, when their SpaleStudio answers. With `again` the ones that were left alone are asked too.
 pub fn look(again: bool) -> Value {
@@ -132,14 +148,10 @@ pub fn look(again: bool) -> Value {
     drop(done);
     let until = Instant::now() + WHOLE;
     while let Ok((at, (state, seen))) = answers.recv_timeout(until.saturating_duration_since(Instant::now())) {
-        let row = &mut rows[at];
-        row["state"] = json!(state);
-        row["spaces"] = json!(seen.spaces);
-        row["chats"] = json!(seen.chats);
-        if !seen.version.is_empty() { row["version"] = json!(seen.version); }
-        if !seen.computer.is_empty() && row["known"].is_object() { row["name"] = json!(seen.computer); }
+        filled(&mut rows[at], state, seen);
+        if let Some(heard) = HEARD.get().filter(|_| shows(&rows[at])) { heard(&rows[at]); }
     }
-    rows.retain(|row| row["known"].is_null() || row["state"] == "on");
+    rows.retain(shows);
     json!({ "computers": rows })
 }
 
@@ -191,6 +203,18 @@ mod tests {
         let rows: Vec<Value> = ways(&json!({ "sshComputers": [{ "id": "harbour", "name": "Harbour", "host": "192.168.50.9", "user": "me" }] }), &known).iter().map(row_of).collect();
         assert_eq!((rows[0]["id"].as_str(), rows[0]["known"].is_null()), (Some("harbour"), true));
         assert_eq!(rows[1], json!({ "id": "known:100.64.0.9", "name": "100.64.0.9", "state": "quiet", "spaces": [], "chats": [], "known": { "host": "100.64.0.9", "port": 22, "user": "me" } }));
+    }
+
+    #[test]
+    fn a_row_is_whole_as_soon_as_its_computer_answered() {
+        let mut saved = json!({ "id": "harbour", "name": "Harbour", "state": "quiet", "spaces": [], "chats": [] });
+        filled(&mut saved, "on", Seen { chats: vec![json!({ "id": "c" })], computer: "HARBOUR-PC".into(), version: "1.9.0".into(), ..Seen::default() });
+        assert_eq!(saved, json!({ "id": "harbour", "name": "Harbour", "state": "on", "spaces": [], "chats": [{ "id": "c" }], "version": "1.9.0" }));
+        let mut known = json!({ "id": "known:1.2.3.4", "name": "1.2.3.4", "state": "quiet", "known": { "host": "1.2.3.4" } });
+        filled(&mut known, "off", Seen::default());
+        assert!(shows(&saved) && !shows(&known));
+        filled(&mut known, "on", Seen { computer: "LAB".into(), ..Seen::default() });
+        assert!(shows(&known) && known["name"] == "LAB");
     }
 
     #[test]

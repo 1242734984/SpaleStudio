@@ -231,7 +231,12 @@ async function main() {
   const conversation = await text('.chat-transcript');
   assert.ok(conversation.includes('Add a total to the cart page.'), 'the person\'s message');
   assert.ok(await exists('.chat-transcript strong'), 'markdown is drawn as in the app');
-  assert.ok(conversation.includes('npm test'), 'a command run by the agent');
+  assert.ok(await exists('.chat-work-group'), 'a command run by the agent');
+  if (!conversation.includes('npm test')) {
+    assert.match(conversation, /Ran \d commands|Ran 1 command/, 'several tools are one line that says what they were');
+    await click('.chat-work-group__toggle');
+    assert.ok((await text('.chat-work-group')).includes('npm test'), 'which opens to each of them');
+  }
   assert.ok(mock.called('session.transcript').some((c) => c.params.sessionId === 's-max' && c.params.limit === 200));
   await until('!!document.querySelector(".chat-transcript .hljs-string")', 'code is highlighted as in the app');
   await shot('desktop-conversation');
