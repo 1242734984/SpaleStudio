@@ -561,7 +561,7 @@ body[data-sidebar-resizing] {
 .sb-row:hover .sb-row-more,
 .sb-row:focus-visible .sb-row-more,
 .sb-row.has-menu .sb-row-more { opacity: 1; }
-.sb-row:has(.sb-row-more):is(:hover, :focus-visible, .has-menu) > :is(.sb-badge, .sb-crew) { visibility: hidden; }
+.sb-row:has(.sb-row-more):is(:hover, :focus-visible, .has-menu) > :is(.sb-badge, .sb-inside) { visibility: hidden; }
 .sb-row-more:hover,
 .sb-row.has-menu .sb-row-more { color: var(--text-primary); background: var(--bg-hover); }
 .sb-row-more:active { background: var(--bg-press); }

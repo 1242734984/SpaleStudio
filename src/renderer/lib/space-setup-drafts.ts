@@ -69,7 +69,7 @@ export function spaceSetupPlan(draft:SpaceWizardDraft,cliName:(id:string)=>strin
 }
 export function spaceSetupStage(draft:SpaceSetupDraft,cliName?:(id:string)=>string):SpaceSetupStage {
   const step=draft.value.step;
-  return {draftId:draft.id,name:draft.value.name||null,mode:'create',workspaceId:null,
+  return {draftId:draft.id,name:draft.value.name||null,mode:'create',workspaceId:null,...(draft.value.computer?{computer:draft.value.computer}:{}),
     step:step==='start'?'Choosing workspace type':step==='open'?'Choosing a start':`Setup · ${spaceSetupPlan(draft.value,cliName)}`};
 }
 

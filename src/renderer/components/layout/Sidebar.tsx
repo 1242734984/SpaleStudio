@@ -73,7 +73,8 @@ import { SidebarFooter } from './SidebarFooter';
 import { SidebarChats } from '../chat/SidebarChats';
 import { Crew, OtherComputers, RunsOn, ThisComputer, useComputersShown } from './SidebarComputers';
 import { useRemoteStudio } from '../../stores/remote-studio-store';
-import { runsOn, useOtherSpacesWatch } from '../../lib/other-spaces';
+import { keepSpaceHomes, runsOn, spaceHomes, useOtherSpacesWatch } from '../../lib/other-spaces';
+import { useSpaceLaunchStore } from '../../stores/space-launch-store';
 import { useSshComputers } from '../../stores/ssh-computers-store';
 import { dockFront } from './places';
 
@@ -411,6 +412,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
   const activeKey = useOpenWorkspacesStore((s) => s.activeKey);
   useEffect(() => { wireOpenWorkspaces(); wireEmptyWorkspaceSweep(); }, []);
   const spaceStage = useSpaceStageStore((s) => s.stage);
+  const launchOn = useSpaceLaunchStore((s) => s.launch?.computer);
+  const launchRow = useSpaceLaunchStore((s) => s.launch?.ownerRowKey);
   const spaceDrafts = useSpaceStageStore((s) => s.drafts);
   const [closingAll, setClosingAll] = useState(false);
   const closingAllRef = useRef(false);
@@ -1117,12 +1120,22 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
 
   // A SpaleSpace made here whose terminals are all on another computer stands under that computer, while it is in the list.
   const runsOnName = new Map<string, string>();
+  const homes = spaceHomes();
+  const homesNow = new Map<string, string | null>();
   for (const r of ordered) {
+    if (r.kind !== 'terminals') continue;
     const draft = r.entryKey ? entryByKey.get(r.entryKey)?.spaceDraftId : undefined;
-    const owned = !draft && r.kind === 'terminals' && r.entryKey ? workspaceTerminals(sessions, r.workspaceId, currentWorkspaceId) : [];
-    const name = owned.length > 0 ? runsOn(owned, remoteById, savedComputers) : null;
+    const owned = !draft && r.entryKey ? workspaceTerminals(sessions, r.workspaceId, currentWorkspaceId) : [];
+    // Before its terminals stand in the list it is where it is being made, is being opened, or ran last.
+    const meant = r.key === SPACE_WIZARD_ROW_KEY ? spaceStage?.computer
+      : draft ? spaceDrafts.find((stage) => stage.draftId === draft)?.computer
+        : r.entryKey && r.entryKey === launchRow ? launchOn
+          : r.workspaceId ? homes[r.workspaceId] : undefined;
+    const name = owned.length > 0 ? runsOn(owned, remoteById, savedComputers) : savedComputers.find((one) => one.id === meant)?.name;
     if (name) runsOnName.set(r.key, name);
+    if (owned.length > 0 && r.workspaceId) homesNow.set(r.workspaceId, savedComputers.find((one) => one.name === name)?.id ?? null);
   }
+  useEffect(() => { keepSpaceHomes(homesNow); });
   const underComputer = (r: SidebarRow): string | null => {
     const name = collapsed ? undefined : runsOnName.get(r.key);
     return name && computers.some((one) => one.name === name) ? name : null;

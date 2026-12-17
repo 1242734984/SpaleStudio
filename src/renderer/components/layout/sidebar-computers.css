@@ -57,10 +57,10 @@
 
 /* What runs in a SpaleSpace that is folded, by its logos: the name comes first where there is little room. */
 .sb-list { container: sb-list / inline-size; }
-@container sb-list (max-width: 225px) { .sb-crew { display: none; } }
-.sb-crew { display: inline-flex; align-items: center; gap: 7px; flex: none; color: var(--text-tertiary); }
-.sb-crew-one { display: inline-flex; align-items: center; gap: 3px; }
-.sb-crew b { font-size: 10.5px; font-weight: var(--weight-semibold); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+@container sb-list (max-width: 225px) { .sb-inside { display: none; } }
+.sb-inside { display: inline-flex; align-items: center; gap: 7px; flex: none; color: var(--text-tertiary); }
+.sb-inside-one { display: inline-flex; align-items: center; gap: 3px; }
+.sb-inside b { font-size: 10.5px; font-weight: var(--weight-semibold); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
 
 /* The name keeps the whole width: the computer is a second, small line under it. */
 .sb-row:has(.sb-row-two) { height: 42px; }
@@ -90,8 +90,8 @@
   display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 28px; padding: 0 6px 0 7px; border: none; border-radius: 8px; background: none;
   color: var(--text-secondary); font: inherit; font-size: 12px; font-weight: var(--weight-semibold); text-align: left; cursor: pointer;
 }
-.sb-chats-of-name > span:not(.sb-pc-mark) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sb-chats-of-name > i { flex: 1; font-style: normal; font-size: 10.5px; font-weight: var(--weight-medium); color: var(--text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sb-chats-of-name > span:not(.sb-pc-mark, .sb-computer-said) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-chats-of-name:disabled > span:not(.sb-pc-mark) { color: var(--text-tertiary); }
 .sb-chats-of-name > svg { flex: none; color: var(--text-quaternary); transition: transform var(--dur-quick) var(--ease-out); }
 .sb-chats-of.is-open .sb-chats-of-name > svg { transform: rotate(90deg); }
 .sb-chats-of-name:disabled { cursor: default; opacity: 1; }

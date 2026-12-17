@@ -656,7 +656,7 @@ export const WorkspaceRail: React.FC = () => {
     });
     const launchToken = beginSpaceLaunch({ workspaceId: useEnhancedWorkspaceStore.getState().currentWorkspaceId,
       ownerRowKey: useOpenWorkspacesStore.getState().entries.find(row => row.spaceDraftId === draftIdRef.current)?.key ?? null,
-      projectId: spaceProjectId(), name: name.trim() || 'SpaleSpace',
+      projectId: spaceProjectId(), name: name.trim() || 'SpaleSpace', ...(on ? { computer: on.id } : {}),
       rows: launchRows });
     setWizardOpen(false);
     const slots: (string | null)[] = launchRows.map(() => null);

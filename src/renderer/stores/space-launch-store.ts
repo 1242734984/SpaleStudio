@@ -7,7 +7,9 @@ export interface SpaceLaunchRow { key: string; name: string; cliId?: string; ses
   tile?: boolean }
 export interface SpaceLaunch { ownerRowKey?: string | null; finishedAt?: number; token: number; workspaceId: string | null; projectId: string | null; name: string; startedAt: number; opening: boolean; rows: SpaceLaunchRow[];
   /** "View terminals" was pressed while terminals were still opening: the loading screen is off, the rows go on. */
-  viewed?: boolean }
+  viewed?: boolean;
+  /** The other computer its terminals open on, by the id it is saved under. */
+  computer?: string }
 export function spaceLaunchVisible(launch: SpaceLaunch | null, context: {
   projectId: string | null;
   destination: string | null;
@@ -38,7 +40,7 @@ function change(token: number, update: (launch: SpaceLaunch) => SpaceLaunch): vo
     return { launch: { ...launch, finishedAt: working ? undefined : launch.finishedAt ?? Date.now() } };
   });
 }
-export function beginSpaceLaunch(input: Pick<SpaceLaunch, 'workspaceId' | 'projectId' | 'name' | 'ownerRowKey'> & { rows: Omit<SpaceLaunchRow, 'phase'>[] }): number {
+export function beginSpaceLaunch(input: Pick<SpaceLaunch, 'workspaceId' | 'projectId' | 'name' | 'ownerRowKey' | 'computer'> & { rows: Omit<SpaceLaunchRow, 'phase'>[] }): number {
   const token = ++sequence;
   useSpaceLaunchStore.setState({ launch: { ...input, token, startedAt: Date.now(), opening: true, rows: input.rows.map(row => ({ ...row, phase: 'pending' })) } });
   return token;

@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import type { OtherComputer, OtherSpace } from '../../shared/types';
+import type { OtherComputer, OtherSpace, TerminalSession } from '../../shared/types';
 import type { SshComputer } from './ssh-computers';
 import type { TerminalRemoteEntry } from '../stores/terminal-remote-store';
 import { useSettingsStore } from '../stores/settings-store';
@@ -115,11 +115,36 @@ export function computerOf(entry: Pick<TerminalRemoteEntry, 'remote' | 'seen'>, 
  * Where a SpaleSpace of this computer really runs: the one other computer that every terminal in it is on. Null when
  * any terminal is here, or they are on several: then each terminal's own row says where it is.
  */
-export function runsOn(terminals: ReadonlyArray<{ id: string }>, remote: Readonly<Record<string, Pick<TerminalRemoteEntry, 'remote' | 'seen'>>>,
+export function runsOn(terminals: ReadonlyArray<Pick<TerminalSession, 'id' | 'ssh' | 'sshTyped'>>, remote: Readonly<Record<string, Pick<TerminalRemoteEntry, 'remote' | 'seen'>>>,
   saved: readonly SshComputer[]): string | null {
-  const names = new Set(terminals.map(({ id }) => (remote[id] ? computerOf(remote[id], saved) : '')));
+  // A tile keeps which computer it was opened on from its first moment and until it is left. Its ssh is only seen
+  // running seconds later, and the SpaleSpace must not stand under this computer until then.
+  const place = ({ id, ssh, sshTyped }: Pick<TerminalSession, 'id' | 'ssh' | 'sshTyped'>) => saved.find((one) => one.id === ssh?.computer)?.name
+    ?? (remote[id] ? computerOf(remote[id], saved) : sshTyped ? computerOf({ remote: { kind: 'ssh', processId: '', host: sshTyped.host }, seen: {} }, saved) : '');
+  const names = new Set(terminals.map(place));
   const [only] = names;
   return names.size === 1 && only ? only : null;
+}
+
+/** Which other computer a SpaleSpace ran on when its terminals were last open, for while none of them is. */
+const HOMES = 'spalestudio.spaceHomes';
+const MOST_HOMES = 200;
+let homes: Record<string, string> | null = null;
+export function spaceHomes(): Readonly<Record<string, string>> {
+  if (homes) return homes;
+  try {
+    const kept = JSON.parse(localStorage.getItem(HOMES) ?? '{}');
+    homes = kept && typeof kept === 'object' ? Object.fromEntries(Object.entries(kept).filter((one): one is [string, string] => typeof one[1] === 'string')) : {};
+  } catch { homes = {}; }
+  return homes;
+}
+export function keepSpaceHomes(seen: ReadonlyMap<string, string | null>): void {
+  const kept = { ...spaceHomes() };
+  const changed = [...seen].filter(([space, computer]) => (kept[space] ?? null) !== computer);
+  if (!changed.length) return;
+  for (const [space, computer] of changed) { delete kept[space]; if (computer) kept[space] = computer; }
+  homes = Object.fromEntries(Object.entries(kept).slice(-MOST_HOMES));
+  try { localStorage.setItem(HOMES, JSON.stringify(homes)); } catch { /* it stands under this computer until it is opened */ }
 }
 
 declare module '../../shared/types' {

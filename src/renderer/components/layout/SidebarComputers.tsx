@@ -71,9 +71,9 @@ export const Crew: React.FC<{ kinds: readonly OpenItemKind[]; title?: string }> 
   const all = [...many].sort((a, b) => Number(a[0] === 'terminal') - Number(b[0] === 'terminal'));
   const rest = all.slice(MOST_LOGOS).reduce((sum, [, n]) => sum + n, 0);
   return (
-    <span className="sb-crew" title={title}>
-      {all.slice(0, MOST_LOGOS).map(([kind, n]) => <span key={kind} className="sb-crew-one"><OpenMark kind={kind} size={13} />{n > 1 && <b>{n}</b>}</span>)}
-      {rest > 0 && <b className="sb-crew-rest">+{rest}</b>}
+    <span className="sb-inside" title={title}>
+      {all.slice(0, MOST_LOGOS).map(([kind, n]) => <span key={kind} className="sb-inside-one"><OpenMark kind={kind} size={13} />{n > 1 && <b>{n}</b>}</span>)}
+      {rest > 0 && <b>+{rest}</b>}
     </span>
   );
 };
@@ -138,7 +138,7 @@ export const OtherComputers: React.FC<{
   const onPage = useRemoteStudio((s) => s.computer?.id);
   const spaceOnPage = useRemoteStudio((s) => s.space?.id);
   const [isFolded, fold] = useFolded();
-  const makeSpace = async (computer: ShownComputer) => { const saved = await keptComputer(computer); if (saved) { useRemoteStudio.getState().close(); newSpaceOn(saved.id); } };
+  const makeSpace = async (computer: ShownComputer) => { const saved = await keptComputer(computer); if (saved) { if (isFolded(computer.id)) fold(computer.id); useRemoteStudio.getState().close(); newSpaceOn(saved.id); } };
 
   if (collapsed) {
     return (
@@ -173,7 +173,7 @@ export const OtherComputers: React.FC<{
                 <ComputerMark state={computer.state} />
                 <span className="sb-computer-txt">
                   <span className="sb-computer-name">{computer.name}</span>
-                  <span className="sb-computer-state">{on && many === 0 ? 'Connected · nothing open' : SAYS[computer.state]}</span>
+                  <span className="sb-computer-state">{on && many === 0 ? 'Nothing open' : SAYS[computer.state]}</span>
                 </span>
                 {!open && many > 0 && <span className="sb-computer-said">{many}</span>}
               </button>

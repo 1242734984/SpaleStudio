@@ -6,6 +6,8 @@ export interface SpaceStage {
   step: string;
   mode: 'create' | 'edit';
   workspaceId: string | null;
+  /** The other computer it is being made for, by the id it is saved under. */
+  computer?: string;
 }
 
 export interface SpaceSetupStage extends SpaceStage { draftId: string; mode: 'create'; workspaceId: null }
@@ -24,7 +26,7 @@ export const useSpaceStageStore = create<SpaceStageStore>((set) => ({
   setStage: (stage) => set((s) => {
     const a = s.stage;
     if (a === stage) return s;
-    if (a && stage && a.draftId === stage.draftId && a.name === stage.name && a.step === stage.step && a.mode === stage.mode && a.workspaceId === stage.workspaceId) return s;
+    if (a && stage && a.draftId === stage.draftId && a.name === stage.name && a.step === stage.step && a.mode === stage.mode && a.workspaceId === stage.workspaceId && a.computer === stage.computer) return s;
     return { stage };
   }),
 }));

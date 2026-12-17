@@ -6,7 +6,7 @@ const { inBrowser } = require('./fixture-browser.cjs');
 
 const module_ = String.raw `
 import React from 'react';import {createRoot} from 'react-dom/client';
-import '/styles/tokens.css';import '/styles/themes.css';import '/styles/global.css';import '/styles/components.css';
+import '/styles/tokens.css';import '/styles/themes.css';import '/styles/global.css';import '/styles/components.css';import '/components/browser/browser.css';
 const f=window.__fixture={asked:[],remote:[],saved:{},answer:{computers:[]}};
 const base={otherSpaces:async again=>{f.asked.push(again);return structuredClone(f.answer);},getSettings:async()=>null,
  remoteConnect:async(reach,name)=>{f.remote.push(['connect',reach.host,name]);return{};},
@@ -33,6 +33,7 @@ f.on={computers:[{id:'harbour',name:'Harbour',state:'on',version:'1.8.96',spaces
  {id:'lab',name:'LAB-PC',state:'off',spaces:[],chats:[]},{id:'known:192.168.50.77',name:'Quay',state:'on',spaces:[],chats:[],known:{host:'192.168.50.77',port:22,user:'me'}}]};
 const {useChatStore}=await import('/stores/chat-store.ts');
 useChatStore.setState({listLoaded:true,threads:{a:{id:'a',title:'Why the build is slow',provider:'claude',status:'idle',updatedAt:2,hasContent:true}}});
+f.rows=useOpenWorkspacesStore;f.terminals=useTerminalStore;f.entry=entry;f.tile=tile;f.stages=(await import('/stores/space-stage-store.ts')).useSpaceStageStore;f.launch=await import('/stores/space-launch-store.ts');
 f.newOn=[];window.addEventListener('spalestudio:new-space-on',e=>f.newOn.push(e.detail.computerId));
 const root=createRoot(document.getElementById('root'));
 f.draw=({collapsed=false,settings=false}={})=>{root.render(React.createElement('div',{style:{display:'flex',height:640}},
@@ -51,7 +52,7 @@ void inBrowser({ name: 'other-spaces', port: 5244, module: module_, viewport: [1
   await evaluate(`__fixture.answer=__fixture.on;__fixture.look().then(()=>true)`);
   await settle(`document.querySelectorAll('.sb-elsewhere').length===2`);
   await check('This computer stands over the ones here, then every other computer, also one that is off and one only an ssh from here knows', `${heads}==='This computer|Harbour|LAB-PC|Quay'||${heads}`);
-  await check('One that is off says so, one with nothing open says that', `(${says('LAB-PC')}==='Off or out of reach'&&${says('Quay')}==='Connected · nothing open'&&${says('Harbour')}==='Connected')||[${says('LAB-PC')},${says('Quay')},${says('Harbour')}].join()`);
+  await check('One that is off says so, one with nothing open says that', `(${says('LAB-PC')}==='Off or out of reach'&&${says('Quay')}==='Nothing open'&&${says('Harbour')}==='Connected')||[${says('LAB-PC')},${says('Quay')},${says('Harbour')}].join()`);
   await check('A SpaleSpace made here whose terminals are all on one other computer stands under it', `(()=>{const g=${group('LAB-PC')};return g.textContent.includes('Website on the lab computer')&&[...document.querySelectorAll('.sb-row')].filter(n=>n.textContent.includes('Website')).length===1})()`);
   await check('Each of its SpaleSpaces has its name and its terminals, with the agent and what it is doing', `(()=>{const g=${group('Harbour')};return ([...g.querySelectorAll('.sb-row-label')].map(n=>n.textContent).join('|')==='Harbour notes|A much longer name than the sidebar has room for'&&[...g.querySelectorAll('.sb-sub-label')].map(n=>n.textContent).join()==='Rey,Pip,Sol'&&[...g.querySelectorAll('.sb-sub-state')].map(n=>n.dataset.state).join()==='running,asking')||g.textContent})()`);
   await check('Nothing is wider than the sidebar', `(()=>{const side=document.querySelector('#side .sidebar').getBoundingClientRect();return [...document.querySelectorAll('.sb-computer,.sb-elsewhere,.sb-runs-on,.sb-row,.sb-sub-item')].every(n=>n.getBoundingClientRect().right<=side.right+.5)})()`);
@@ -60,6 +61,31 @@ void inBrowser({ name: 'other-spaces', port: 5244, module: module_, viewport: [1
   await theme('light');
   await shot('side-light', '#side');
   await theme('graphite');
+  // browser.css is in the page here, as it is once the Browser was open: its names once took a folded row apart.
+  await evaluate(`document.querySelectorAll('.sb-row-chev.is-open').forEach(n=>n.click());true`);
+  await settle(`!document.querySelector('.sb-row-chev.is-open')`);
+  await check('A folded SpaleSpace keeps its name and its buttons beside the logos of what is in it', `(()=>{const rows=[...document.querySelectorAll('.sb-row')].map(n=>{const row=n.getBoundingClientRect(),w=q=>n.querySelector(q)?.getBoundingClientRect();return [n.textContent,Math.round(w('.sb-row-label').width),!!w('.sb-inside')&&w('.sb-inside').width<90,w('.sb-row-chev').right<=row.right,!w('.sb-row-more')||w('.sb-row-more').right<=row.right]});return (rows.length===4&&rows.every(x=>x[1]>60&&x[2]&&x[3]&&x[4]))||JSON.stringify(rows)})()`);
+  await check('The heading of a computer without chats is its name alone', `(()=>{const t=[...document.querySelectorAll('.sb-chats-of')].map(n=>n.textContent).join('|');return t==='This computer1|Harbour1|Quay'||t})()`);
+  await shot('folded-dark', '#side');
+  await evaluate(`document.querySelectorAll('.sb-row-chev').forEach(n=>n.click());true`);
+  await settle(`document.querySelectorAll('.sb-row-chev.is-open').length===4`);
+
+  // A new SpaleSpace on another computer, from the setup to its open terminals: never under this computer.
+  const boats = `(()=>{const at=[...document.querySelectorAll('.sb-entry')].filter(n=>n.textContent.includes('Boats')).map(n=>n.closest('[role=group]')?.getAttribute('aria-label')??'This computer');return at.join('|')==='SpaleSpaces on Harbour'||at.join('|')||'nowhere'})()`;
+  await evaluate(`(()=>{const f=__fixture;f.stages.getState().setDrafts([{draftId:'d1',name:'Boats',step:'Setup · 2 shells',mode:'create',workspaceId:null,computer:'harbour'}]);f.rows.setState(s=>({entries:[...s.entries,{...f.entry('e3',undefined,'Boats'),spaceDraftId:'d1'}]}));return true})()`);
+  await check('While it is being set up it stands under that computer', boats);
+  await evaluate(`(()=>{const f=__fixture;f.token=f.launch.beginSpaceLaunch({workspaceId:null,ownerRowKey:'e3',projectId:null,name:'Boats',computer:'harbour',rows:[{key:'0',name:'Claude'},{key:'1',name:'Shell'}]});f.stages.getState().setDrafts([]);f.rows.setState(s=>({entries:s.entries.map(e=>e.key==='e3'?{...e,spaceDraftId:undefined}:e)}));return true})()`);
+  await check('While its terminals open it does too', boats);
+  await evaluate(`(()=>{const f=__fixture;f.rows.setState(s=>({entries:s.entries.map(e=>e.key==='e3'?{...e,workspaceId:'w3'}:e)}));f.terminals.setState(s=>({sessions:[...s.sessions,{...f.tile('t5','w3','Rey'),ssh:{computer:'harbour',cli:'claude'}}]}));f.launch.finishSpaceLaunch(f.token,'w3');f.launch.dismissSpaceLaunch(f.token);return true})()`);
+  await check('And with its terminals open, before any ssh was seen running', boats);
+  await evaluate(`__fixture.terminals.setState(s=>({sessions:s.sessions.filter(t=>t.id!=='t5')}));true`);
+  await settle(`!document.querySelector('.sb-list').textContent.includes('Boats')`);
+  await evaluate(`__fixture.rows.setState(s=>({entries:[...s.entries,__fixture.entry('e4','w3','Boats')]}));true`);
+  await check('In the list again, as after a restart, it stands there before its terminals are open', boats);
+  await evaluate(`__fixture.terminals.setState(s=>({sessions:[...s.sessions,__fixture.tile('t6','w3','Here')]}));true`);
+  await check('With a terminal of this computer in it, it stands under this computer', `(()=>{const said=${boats};return said==='This computer'||said})()`);
+  await evaluate(`(()=>{const f=__fixture;f.terminals.setState(s=>({sessions:s.sessions.filter(t=>t.id!=='t6')}));f.rows.setState(s=>({entries:s.entries.filter(e=>e.key!=='e4')}));return true})()`);
+  await settle(`document.querySelectorAll('.sb-row').length===4`);
   await evaluate(`${group('Harbour')}.querySelector('.sb-computer-fold').click();true`);
   await settle(`!document.querySelector('.sb-elsewhere')`);
   await check('A press on the computer folds its list and says how many', `${group('Harbour')}.querySelector('.sb-computer-said').textContent==='2'`);

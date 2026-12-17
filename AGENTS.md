@@ -293,10 +293,15 @@ wizard or list for it:
   and the same menu for editing (`workspace/RemoteSpaceEditor.tsx`), which opens and closes terminals there through the
   protocol. That SpaleStudio opens a terminal only in the SpaleSpace on its screen, so the menu brings it to the front
   there first (`workspaces.show`). Going to anything of this computer leaves the page.
+- A SpaleSpace of this computer that runs on another one stands under that one in the sidebar from the first moment: by
+  the computer of its setup (`SpaceStage.computer`), of its launch (`SpaceLaunch.computer`), of its tiles (`session.ssh`),
+  or the one it ran on last (`spaceHomes`). Never by the ssh seen running alone: that is known only seconds later.
 - The SpaleStudio there may be older. What it cannot do is left out of the menu with the reason (`canEditFully`), never
   offered and ignored.
 
-`scripts/check-remote-page-browser.cjs` holds this.
+`scripts/check-remote-page-browser.cjs` holds this, and `scripts/check-other-spaces-browser.cjs` the sidebar. The Browser
+(`browser.css`) and the sidebar both name their classes `sb-…`, and the Browser's styles come in only once it is opened:
+take a name neither has yet.
 
 Claude Code reads only the first 2 KB of a server's instructions, and Codex shows its model only the first 240
 characters or so. So the line stands first, with what matters most at its start, and a new sentence takes the place

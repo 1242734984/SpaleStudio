@@ -37,10 +37,10 @@ const NO_COMPUTERS: readonly ShownComputer[] = [];
 const ChatsOf: React.FC<{ name: string; count: number; state?: ShownComputer['state']; open: boolean; onFold: () => void; children?: React.ReactNode }> = ({ name, count, state, open, onFold, children }) => (
   <div className={`sb-chats-of${open && count > 0 ? ' is-open' : ''}`}>
     <button type="button" className="sb-chats-of-name" aria-expanded={count > 0 ? open : undefined} disabled={count === 0} onClick={onFold}
-      title={count === 0 ? undefined : open ? `Hide the chats on ${name}` : `Show the chats on ${name}`}>
+      title={count === 0 ? `No chats on ${name}` : open ? `Hide the chats on ${name}` : `Show the chats on ${name}`}>
       <ComputerMark state={state} size={13} />
       <span>{name}</span>
-      <i>{count === 0 ? 'no chats' : count}</i>
+      {count > 0 && <span className="sb-computer-said">{count}</span>}
       {count > 0 && <ChevronRight size={12} strokeWidth={1.9} aria-hidden="true" />}
     </button>
     {children}
