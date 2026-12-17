@@ -86,6 +86,8 @@ function SettingsModalWhenOpened() {
 }
 import { useResourceStore } from './stores/resource-store';
 import { useCommandPaletteStore } from './stores/command-palette-store';
+import { checkForUpdate, followAppUpdate } from './stores/app-update-store';
+import { setAppCloser } from './lib/app-close';
 import { useToastStore } from './stores/toast-store';
 import { agentBusWords } from './lib/agent-bus-text';
 import { claimTerminalHistory, HistoryOwnershipUnavailable, ownsHistory, SPACE_RESTORE_UNCHECKED_MESSAGE } from './lib/entity-isolation';
@@ -437,7 +439,17 @@ const MainApp: React.FC = () => {
         useToastStore.getState().addToast('error', `The window stayed open: ${error instanceof Error ? error.message : String(error)}`);
       }).finally(() => { closing = false; });
     });
-    return unsub;
+    if (window.spalestudio.isFloatingWindow?.()) return unsub;
+    setAppCloser(async (beforeEnd) => {
+      if (closing) return false;
+      closing = true;
+      try {
+        await saveDrafts();
+        return await useProjectStore.getState().closeToReturn(async () => { await saveDrafts(); await beforeEnd(); });
+      } finally { closing = false; }
+    });
+    const unfollow = followAppUpdate();
+    return () => { setAppCloser(null); unfollow(); unsub(); };
   }, []);
 
   useEffect(() => {
@@ -1987,6 +1999,7 @@ const MainApp: React.FC = () => {
           dock.activateTab(id);
         },
       },
+      { id: 'check-for-updates', label: 'Check for updates', category: 'General', action: () => { useSettingsStore.getState().openSettings('general'); void checkForUpdate(); } },
       { id: 'about', label: 'About SpaleStudio', category: 'General', action: () => setShowAbout(true) },
     ]);
   }, []);

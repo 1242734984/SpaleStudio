@@ -405,6 +405,22 @@ export interface TerminalCreateOptions {
 export type CliResolution = { file: string; args: string[]; resolvedFrom: string; managedUpdates?: boolean; version?: string; warning?: string; source?: string };
 export type CliResolutionError = { error: string; agent?: string; errorCode?: string; installed?: boolean };
 export type CliResolveResult = CliResolution | CliResolutionError;
+/** What is known of a newer SpaleStudio (`src-tauri/src/app_update.rs`). What follows `error` is there only with a release. */
+export interface AppUpdateState {
+  installed: string;
+  phase: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready';
+  /** False in a copy the installer did not put in place. */
+  canInstall: boolean;
+  page: string;
+  checkedAt: number | null;
+  error: string | null;
+  version?: string;
+  published?: string;
+  notes?: string[];
+  size?: number;
+  received?: number;
+}
+
 export interface CliPreparationProgress {
   agent: string;
   state: 'idle' | 'checking' | 'updating' | 'ready' | 'failed';
@@ -623,6 +639,8 @@ export interface AppSettings {
   browserTarget?: 'app' | 'system';
   /** Claude Code's browser extension goes to the browser on this computer, not to one on another of the person's. On unless turned off. */
   agentsOwnBrowser?: boolean;
+  /** SpaleStudio looks for a newer version of itself after the start and every few hours. On unless turned off. */
+  checkForUpdates?: boolean;
   sidebarRevealMode?: 'hover' | 'manual';
   /** Sidebar notices the person closed: kept here as well as in the webview's storage, so a closed notice stays
    *  closed after an update or a run that was ended before the webview wrote its storage to disk. */
@@ -1914,6 +1932,15 @@ export interface IpcApi extends WorkflowAuthorityBridge {
   onMenuAction: (callback: (action: string, payload?: string) => void) => () => void;
 
   onBeforeClose: (callback: () => void) => () => void;
+  appUpdateState?: () => Promise<AppUpdateState>;
+  appUpdateCheck?: () => Promise<AppUpdateState | null>;
+  appUpdateDownload?: () => Promise<AppUpdateState>;
+  appUpdateCancel?: () => Promise<AppUpdateState>;
+  /** Just before the window closes for the update; taken back with `appUpdateDisarm` when it stays open. `project` is opened again after it. */
+  appUpdateArm?: (project: string) => Promise<AppUpdateState>;
+  appUpdateDisarm?: () => Promise<AppUpdateState>;
+  appUpdateOutcome?: () => Promise<{ from: string; to: string; installed: boolean; project: string | null } | null>;
+  onAppUpdate?: (callback: (state: AppUpdateState) => void) => () => void;
   showCloseDialog: (isTemporary: boolean) => Promise<number>;
   confirmClose: () => Promise<void>;
   agentDraftRegister: () => Promise<void>;

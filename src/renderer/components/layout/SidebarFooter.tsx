@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { Settings, Moon, Sun, Monitor } from 'lucide-react';
 import { useSettingsStore } from '../../stores/settings-store';
+import { offeredVersion, useAppUpdateStore } from '../../stores/app-update-store';
 import { useThemeStore, themeKind, type ThemeKind } from '../../stores/theme-store';
 import { osName, type OsName, type UaData } from './os-name';
 
@@ -55,14 +56,16 @@ const ThemeSwitch: React.FC<{ collapsed: boolean }> = ({ collapsed }) => {
 
 export const SidebarFooter: React.FC<{ collapsed: boolean }> = ({ collapsed }) => {
   const os = useMemo(readOsName, []);
+  const update = useAppUpdateStore((s) => offeredVersion(s.state));
+  const settingsTitle = update ? `Settings: SpaleStudio ${update} is out` : 'Settings';
   const openSettings = () => useSettingsStore.getState().openSettings();
 
   const gear = (
     <button
       type="button"
-      className="sb-head-btn sb-foot-gear"
-      title="Settings"
-      aria-label="Settings"
+      className={`sb-head-btn sb-foot-gear${update ? ' has-update' : ''}`}
+      title={settingsTitle}
+      aria-label={settingsTitle}
       onClick={openSettings}
     >
       <Settings size={14} />

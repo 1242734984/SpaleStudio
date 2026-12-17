@@ -318,6 +318,24 @@ and the work area shows nothing of it (`src/renderer/stores/closing-workspaces-s
 `layout/Sidebar.tsx`, so a new one does too. `scripts/check-navigation-motion-browser.cjs`,
 `scripts/check-space-close-batch.cjs` and `scripts/check-terminal-close.cjs` hold this.
 
+## SpaleStudio updates itself from its own releases, when the person says so
+
+`src-tauri/src/app_update.rs` looks at the newest release on GitHub a little after the start and every few hours (off with
+Settings > General, "Check for updates automatically"). It only looks: the download and the restart each need a press of
+the person's (`components/update/AppUpdate.tsx`: the card in the sidebar and the one in Settings). An installer is run only
+when its SHA-256 is the one the release names, only for the copy the installer put in place, and only after SpaleStudio has
+closed. The close keeps what is open (`closeToReturn` in `stores/project-store.ts`), says first how many agents it would
+stop, and a window that stays open after all installs nothing (`appUpdateDisarm`). The next start says whether the update
+was really installed.
+
+- Every release carries `latest.json` beside its installer (`scripts/release-manifest.mjs`, made from the installer and the
+  release notes). Without it no SpaleStudio finds that release. The list items of the notes are what a person reads in the
+  app, so they are written for them.
+- After publishing, `cargo test --manifest-path src-tauri/Cargo.toml the_real_feed -- --ignored` downloads the release the
+  way the app does and checks it.
+- To try an update without a release, a debug build takes its releases from a server on this computer
+  (`SPALE_UPDATE_FEED=http://127.0.0.1:<port>`). `scripts/check-app-update-browser.cjs` holds the interface half.
+
 ## Full screen is left as soon as the window does not fill its screen
 
 In full screen Windows gives the window no frame: nothing to drag at its corners, and a maximized one covers the

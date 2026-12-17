@@ -69,6 +69,7 @@ import { useToastStore } from '../../stores/toast-store';
 import { hasProcessProbe, processHasChildren } from '../../lib/swarm/fs';
 import { changeWorkspaceFolder, duplicateWorkspace, EDIT_WORKSPACE_EVENT } from '../workspace/WorkspaceActions';
 import { SidebarNotice } from './SidebarNotice';
+import { SidebarUpdate } from '../update/AppUpdate';
 import { SidebarFooter } from './SidebarFooter';
 import { SidebarChats } from '../chat/SidebarChats';
 import { Crew, OtherComputers, RunsOn, ThisComputer, useComputersShown } from './SidebarComputers';
@@ -1498,6 +1499,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, width, onCollapsedC
       <SidebarChats collapsed={collapsed} computers={computers} />
 
       <SidebarNotice collapsed={collapsed} />
+
+      <SidebarUpdate collapsed={collapsed} />
 
       <SidebarFooter collapsed={collapsed} />
 

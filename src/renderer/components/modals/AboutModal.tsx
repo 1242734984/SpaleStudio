@@ -2,9 +2,11 @@ import { useSuppressNativeOverlay } from '../browser/browser-store';
 import React, { useState } from 'react';
 import {
   X, Copy, Check,
-  BookOpen, Shield, Cpu,
+  BookOpen, Shield, Cpu, RefreshCw,
 } from 'lucide-react';
 import { useToastStore } from '../../stores/toast-store';
+import { checkForUpdate, useAppUpdateStore } from '../../stores/app-update-store';
+import { useSettingsStore } from '../../stores/settings-store';
 import { SpaleAppIcon } from '../common/SpaleLogo';
 
 interface AboutModalProps {
@@ -12,20 +14,19 @@ interface AboutModalProps {
   onClose: () => void;
 }
 
-const APP_VERSION = '1.0.0';
-const BUILD_DATE = '2026-04';
 const SHELL = 'Tauri 2 · WebView2';
 
 export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
   const { addToast } = useToastStore();
   const [copied, setCopied] = useState(false);
+  const version = useAppUpdateStore((s) => s.state?.installed ?? '');
 
 
   useSuppressNativeOverlay(isOpen);
   if (!isOpen) return null;
 
   const handleCopyVersion = () => {
-    const info = `SpaleStudio v${APP_VERSION}\nShell ${SHELL}\nBuild ${BUILD_DATE}\nPlatform: ${navigator.platform}`;
+    const info = `SpaleStudio v${version}\nShell ${SHELL}\nPlatform: ${navigator.platform}`;
     navigator.clipboard.writeText(info);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
@@ -45,7 +46,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
           </div>
           <h1 className="about-title">SpaleStudio</h1>
           <div className="about-version-badge">
-            v{APP_VERSION}
+            v{version}
           </div>
         </div>
 
@@ -58,11 +59,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
         <div className="about-specs">
           <div className="about-spec">
             <span className="about-spec-label">Version</span>
-            <span className="about-spec-value">{APP_VERSION}</span>
-          </div>
-          <div className="about-spec">
-            <span className="about-spec-label">Build</span>
-            <span className="about-spec-value">{BUILD_DATE}</span>
+            <span className="about-spec-value">{version}</span>
           </div>
           <div className="about-spec">
             <span className="about-spec-label">Shell</span>
@@ -93,6 +90,10 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
           <button className="about-action-btn" onClick={handleCopyVersion}>
             {copied ? <Check size={14} /> : <Copy size={14} />}
             {copied ? 'Copied' : 'Copy Version Info'}
+          </button>
+          <button className="about-action-btn" onClick={() => { onClose(); useSettingsStore.getState().openSettings('general'); void checkForUpdate(); }}>
+            <RefreshCw size={14} />
+            Check for updates
           </button>
         </div>
 

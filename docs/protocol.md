@@ -224,6 +224,9 @@ Left to the window on purpose:
 - A call that holds or hands out a secret or the access to this computer (keys, passwords, the web link's key,
   pairing), and a call about the window itself (its frame, dialogs, floating panels, the tray, the clipboard).
 
+Updating SpaleStudio (`bridge.appUpdateState` and the others of that name) is such a call too: it ends the window it was
+asked in, so only the person at that window does it.
+
 A call added to the native side is a `bridge.` method from that moment; it is open to a client outside the window
 only once it is on the list in `remote-bridge.ts`, and `scripts/check-remote-bridge.ts` refuses a name there that
 changes something, takes a path or touches a secret.

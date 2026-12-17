@@ -93,6 +93,7 @@ mod clicaps;
 mod slashcmds;
 mod clidefaults;
 mod cli_update;
+mod app_update;
 mod clinehub;
 mod terminal_output;
 mod hooks_load_watch;
@@ -961,6 +962,27 @@ fn bridge_sync(
         }
         "clineHubEnsure" => clinehub::ensure(S(0))?,
         "cliPreparationStatus" => cli_update::status(S(0)),
+        "appUpdateState" => app_update::state(),
+        "appUpdateOutcome" => app_update::outcome(),
+        "appUpdateCancel" => app_update::cancel(),
+        "appUpdateDisarm" => app_update::disarm(),
+        "appUpdateCheck" => {
+            let id = S(0).to_string();
+            let ev = events.clone();
+            std::thread::spawn(move || {
+                let tell: app_update::Tell = { let ev = ev.clone(); Arc::new(move |state| ev.emit(app_update::EVENT, state)) };
+                ev.emit("call:done", serde_json::json!({ "id": id, "result": app_update::check(&tell) }));
+            });
+            serde_json::Value::Null
+        }
+        "appUpdateDownload" => {
+            let ev = events.clone();
+            app_update::download(Arc::new(move |state| ev.emit(app_update::EVENT, state)))?
+        }
+        "appUpdateArm" => {
+            if window.label() != "main" { return Err("Only the main window closes SpaleStudio for an update.".into()); }
+            app_update::arm(S(0))?
+        }
         "cliPrepareLaunch" => {
             let cli = S(0).to_string();
             let id = S(1).to_string();
@@ -2824,7 +2846,8 @@ fn main() {
 
             // The tray first: whether the window may start hidden depends on there being a way back to it.
             tray::apply_settings(app.handle());
-            let hidden = tray::starts_hidden(&tray::settings(), tray::serving(), tray::exists(app.handle()));
+            // The person who pressed "Restart and update" was at the window, so it comes back as one.
+            let hidden = !app_update::returning() && tray::starts_hidden(&tray::settings(), tray::serving(), tray::exists(app.handle()));
             if hidden { tray::started_hidden(); }
             // A window started hidden is built hidden, never shown and hidden again; it is maximized when first shown.
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
@@ -2975,6 +2998,7 @@ fn main() {
                 automation::disable();
                 agent_secrets::shutdown();
                 system::end_crash_watch();
+                app_update::start_armed();
             }
         });
 }

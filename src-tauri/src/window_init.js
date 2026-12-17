@@ -133,6 +133,7 @@
 
   const ASYNC = new Set([
     'cliPrepareLaunch',
+    'appUpdateCheck',
     'claudeCodeDetect', 'claudeSessionsList',
     'agentUsageBatch',
     'toolchainDetectAll', 'toolchainDetectOne',
@@ -175,6 +176,7 @@
     onClaudeStopped: 'claude:stopped',
     onClaudeCodeStatus: 'claude:codeStatus',
     onBeforeClose: 'app:before-close',
+    onAppUpdate: 'app-update:state',
     onAgentDraftPrepareClose: 'agent-drafts:prepare-close',
     onAgentDraftReleaseClose: 'agent-drafts:release-close',
     onAgentDraftRequestClose: 'agent-drafts:request-close',

@@ -64,6 +64,7 @@ import { AutomationSection } from '../settings/AutomationSection';
 import { MemoryClaudeSection } from '../settings/MemoryClaudeSection';
 import { AgentHooksSection } from '../settings/AgentHooksSection';
 import { SystemSection } from '../settings/SystemSection';
+import { UpdateSettings } from '../update/AppUpdate';
 import { LanguageSection } from '../settings/LanguageSection';
 import { textMatches } from '../../lib/i18n-runtime';
 import { GlobalShortcutsSection } from '../settings/GlobalShortcutsSection';
@@ -1370,6 +1371,8 @@ export const SettingsModal: React.FC = () => {
       case 'general':
         return (
           <div className="settings-section">
+            <UpdateSettings />
+
             <div className="settings-group-label">Startup</div>
 
 

@@ -70,6 +70,8 @@ interface ProjectStore {
 
   isTemporary: () => boolean;
   handleBeforeClose: (beforeConfirm?: () => Promise<void>) => Promise<void>;
+  /** Closes the window to open it again: what is open is kept as it is, so nothing is asked about saving it. False: it stayed open. */
+  closeToReturn: (beforeConfirm: () => Promise<void>) => Promise<boolean>;
 
   startAutosave: (intervalMs: number) => void;
   stopAutosave: () => void;
@@ -169,6 +171,21 @@ function projectDocumentWitness(): () => boolean {
   return () => revision === projectRevision
     && (useProjectStore.getState().currentProject?.metadata?.id ?? null) === projectId
     && useProjectStore.getState().currentFilePath === currentFilePath;
+}
+
+async function endWindow(beforeConfirm?: () => Promise<void>, clearSession = false): Promise<boolean> {
+  if (!await runAllRightPanelCleanup()) return false;
+  await beforeConfirm?.();
+  if (clearSession) await window.spalestudio.projectClearSession();
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await window.spalestudio.confirmClose();
+      return true;
+    } catch (error) {
+      if (attempt >= CLOSE_ATTEMPTS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, CLOSE_RETRY_MS));
+    }
+  }
 }
 
 async function prepareNewProject(name: string, description = '', defaultCwd = ''): Promise<{ data: SpvProjectData; filePath: string } | null> {
@@ -570,20 +587,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
 
   handleBeforeClose: async (beforeConfirm) => {
     if (!await confirmAllRightPanelClose()) return;
-    const confirmClose = async (clearSession = false) => {
-      if (!await runAllRightPanelCleanup()) return;
-      await beforeConfirm?.();
-      if (clearSession) await window.spalestudio.projectClearSession();
-      for (let attempt = 1; ; attempt++) {
-        try {
-          await window.spalestudio.confirmClose();
-          return;
-        } catch (error) {
-          if (attempt >= CLOSE_ATTEMPTS) throw error;
-          await new Promise((resolve) => setTimeout(resolve, CLOSE_RETRY_MS));
-        }
-      }
-    };
+    const confirmClose = (clearSession = false) => endWindow(beforeConfirm, clearSession);
     const { isDirty, currentFilePath, currentProject } = get();
     const isTemporary = !currentFilePath;
 
@@ -610,6 +614,8 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       await confirmClose(isTemporary);
     }
   },
+
+  closeToReturn: async (beforeConfirm) => await confirmAllRightPanelClose() && await endWindow(beforeConfirm),
 
   startAutosave: (intervalMs) => {
     get().stopAutosave();

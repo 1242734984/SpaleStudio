@@ -30,6 +30,7 @@ Get the newest `.exe` from **[Releases](https://github.com/spixyy7/SpaleStudio/r
 - The program is not code-signed. When Windows shows *Windows protected your PC*, choose **More info**, then **Run anyway**.
 - It needs the WebView2 runtime, which comes with Windows 11.
 - No account, key or activation is needed.
+- From 1.8.98 on, SpaleStudio tells you about a newer version itself and installs it when you say so: **Settings > General > Updates**.
 
 To build it yourself, see [Build and run](#build-and-run).
 
