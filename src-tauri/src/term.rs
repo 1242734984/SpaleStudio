@@ -28,7 +28,25 @@ struct Live {
     pid: Option<u32>,
     process_generation: Option<u64>,
     retired: Arc<AtomicBool>,
+    /// The console asks where the cursor is when it starts, and waits for that answer before it does anything else,
+    /// closing included. The window's terminal answers it; a headless one is answered by the output pump.
+    cursor_owed: Arc<AtomicBool>,
 }
+
+/// A terminal's answer to the console's "where is the cursor": ESC [ row ; column R.
+fn cursor_report(data: &str) -> bool {
+    let digits = |text: &str| text.bytes().take_while(|b| b.is_ascii_digit()).count();
+    data.match_indices("\x1b[").any(|(at, _)| {
+        let rest = &data[at + 2..];
+        let row = digits(rest);
+        if row == 0 || !rest[row..].starts_with(';') { return false; }
+        let column = digits(&rest[row + 1..]);
+        column > 0 && rest[row + 1 + column..].starts_with('R')
+    })
+}
+
+/// A terminal whose history waits this long after it stopped will get nothing more from its console.
+const STALE_DRAIN: Duration = Duration::from_secs(10);
 
 #[cfg(test)]
 pub(crate) mod spawn_argv {
@@ -61,6 +79,14 @@ fn retire_live_checked(live: Live, check: bool) -> (i32, crate::lifetime::StopOu
         .map(|status| status.exit_code() as i32)
         .unwrap_or(0);
     let emptied = live.process_tree.as_ref().is_none_or(|tree| tree.wait_empty(Duration::from_secs(2)));
+    // A tile replaced before its terminal answered left a console waiting for that answer for good: it never closed,
+    // and its history never ended, so every later close of the app and every update failed on it. The programs are
+    // gone by now, so the answer reaches nobody but the console.
+    if live.cursor_owed.swap(false, Ordering::SeqCst) {
+        if let Ok(mut writer) = live.writer.lock() {
+            let _ = writer.write_all(crate::terminal_output::DSR_REPLY).and_then(|_| writer.flush());
+        }
+    }
     let outcome = record.map(|record| record.settle(Duration::from_millis(500), Duration::from_secs(1))).unwrap_or_default();
     if outcome.survivors > 0 {
         crate::logline(&format!(
@@ -243,7 +269,7 @@ impl Drop for StartingArchive<'_> {
         }
         self.archive.finish();
         if self.archive.wait_closed_and_flush(Duration::from_secs(1)).is_err() {
-            self.terminals.pending_archive_drains.lock().unwrap_or_else(|e|e.into_inner()).insert(self.archive.id().into(),Arc::clone(&self.archive));
+            self.terminals.pending_archive_drains.lock().unwrap_or_else(|e|e.into_inner()).insert(self.archive.id().into(),(Arc::clone(&self.archive),Instant::now()));
         }
     }
 }
@@ -431,7 +457,8 @@ pub struct Terminals {
     next: AtomicU64,
     stream_gate: Mutex<()>,
     end_lock: Mutex<()>,
-    pending_archive_drains: Mutex<HashMap<String, Arc<crate::terminal_archive::Archive>>>,
+    /// Histories whose terminal stopped before they had ended, with when it stopped.
+    pending_archive_drains: Mutex<HashMap<String, (Arc<crate::terminal_archive::Archive>, Instant)>>,
     subs: Mutex<Vec<(Option<String>, tauri::ipc::Channel<serde_json::Value>)>>,
     pending_out: Mutex<Vec<serde_json::Value>>,
     #[cfg(test)]
@@ -1805,6 +1832,7 @@ impl Terminals {
             retired: Arc::clone(&retired),
             process_generation,
             pid,
+            cursor_owed: Arc::new(AtomicBool::new(!headless)),
         };
         let (reset_modes, shown) = {
             let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1960,7 +1988,10 @@ impl Terminals {
             .lock()
             .unwrap()
             .get(id)
-            .and_then(|s| s.live.as_ref().map(|l| (l.input.clone(), Arc::clone(&l.alive), Arc::clone(&l.retiring), codex_reads_input(s))));
+            .and_then(|s| s.live.as_ref().map(|l| {
+                if cursor_report(data) { l.cursor_owed.store(false, Ordering::SeqCst); }
+                (l.input.clone(), Arc::clone(&l.alive), Arc::clone(&l.retiring), codex_reads_input(s))
+            }));
         let Some((tx, alive, retiring, codex)) = tx else { return };
         if tx.try_send(crate::gui_input::QueuedInput::raw(data.as_bytes().to_vec()).for_codex(codex)).is_err() {
             note_pty_io_failure(&alive, &retiring, "pty-write-failed");
@@ -2424,8 +2455,8 @@ impl Terminals {
             crate::agentbus::unregister(id);
             if let Some(archive) = closed.as_ref().and_then(|s|s.archive.as_ref()) {
                 let mut pending = self.pending_archive_drains.lock().unwrap_or_else(|e|e.into_inner());
-                pending.retain(|_, archive| { let status=archive.status(); !status.closed || status.error.is_some() || status.durable_seq!=status.written_seq });
-                pending.insert(archive.id().to_string(),archive.clone());
+                pending.retain(|_, (archive, _)| { let status=archive.status(); !status.closed || status.error.is_some() || status.durable_seq!=status.written_seq });
+                pending.insert(archive.id().to_string(),(archive.clone(),Instant::now()));
             }
             closed
         };
@@ -2486,13 +2517,24 @@ impl Terminals {
         }
         let archives = {
             let mut pending = self.pending_archive_drains.lock().unwrap_or_else(|e|e.into_inner());
-            for archive in archives { pending.insert(archive.id().to_string(),archive); }
+            let stopped = Instant::now();
+            for archive in archives { pending.entry(archive.id().to_string()).or_insert((archive, stopped)); }
             pending.values().cloned().collect::<Vec<_>>()
         };
-        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        let deadline = Instant::now() + Duration::from_secs(4);
         let mut failed = false;
-        for archive in archives {
-            if let Err(error) = archive.wait_closed_and_flush(deadline.saturating_duration_since(std::time::Instant::now())) {
+        for (archive, stopped) in archives {
+            // Each has a moment of its own: one that cannot finish does not take the time of the ones after it.
+            let left = deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(250));
+            let mut drained = archive.wait_closed_and_flush(left);
+            if drained.is_err() && !archive.status().closed && stopped.elapsed() >= STALE_DRAIN {
+                // Its terminal stopped long ago and its console sends nothing more: what the history holds is all of it.
+                crate::logline(&format!("[term] history {} had no end {} s after its terminal stopped; ended it here",
+                    archive.id(), stopped.elapsed().as_secs()));
+                archive.finish();
+                drained = archive.wait_closed_and_flush(Duration::from_secs(2));
+            }
+            if let Err(error) = drained {
                 crate::logline(&format!("[term] project archive drain failed: {error}"));
                 failed = true;
             } else {
@@ -4389,7 +4431,7 @@ http.createServer((req,res)=>{let body='';req.on('data',c=>body+=c);req.on('end'
         crate::agent_draft_close::release(&request, &|_, _, _| {}).unwrap();
         let late = crate::terminal_archive::Archive::create("late-drain", "late output", 80, 24).unwrap();
         late.output("late final bytes").unwrap();
-        terminals.pending_archive_drains.lock().unwrap().insert(late.id().to_string(), late.clone());
+        terminals.pending_archive_drains.lock().unwrap().insert(late.id().to_string(), (late.clone(), Instant::now()));
         let failed = crate::finish_confirmed_app_close(|| Ok(()), || terminals.end_project(),
             || panic!("incomplete archive must keep the app open"));
         assert!(failed.is_err());
@@ -4398,6 +4440,27 @@ http.createServer((req,res)=>{let body='';req.on('data',c=>body+=c);req.on('end'
         crate::finish_confirmed_app_close(|| Ok(()), || terminals.end_project(), || Ok(())).unwrap();
         assert!(terminals.pending_archive_drains.lock().unwrap().is_empty());
         assert_eq!(late.status().written_seq, late.status().durable_seq);
+        // A history whose terminal stopped long ago and that still has no end, as one whose console waited for good,
+        // no longer keeps the app open for ever: it is ended here, with what it holds.
+        let stale = crate::terminal_archive::Archive::create("stale-drain", "console that never ended", 80, 24).unwrap();
+        stale.output("its last bytes").unwrap();
+        let fresh = crate::terminal_archive::Archive::create("fresh-drain", "saved beside it", 80, 24).unwrap();
+        fresh.output("fresh bytes").unwrap();
+        fresh.finish();
+        {
+            let mut pending = terminals.pending_archive_drains.lock().unwrap();
+            pending.insert(stale.id().to_string(), (stale.clone(), Instant::now().checked_sub(STALE_DRAIN).unwrap()));
+            pending.insert(fresh.id().to_string(), (fresh.clone(), Instant::now()));
+        }
+        crate::finish_confirmed_app_close(|| Ok(()), || terminals.end_project(), || Ok(())).unwrap();
+        assert!(terminals.pending_archive_drains.lock().unwrap().is_empty());
+        for archive in [&stale, &fresh] {
+            let status = archive.status();
+            assert!(status.closed && status.written_seq == status.durable_seq);
+        }
+        let data = std::fs::read_to_string(crate::core::user_data_path().join("terminal-history").join(format!("{}.jsonl", stale.id()))).unwrap();
+        assert!(data.contains("its last bytes"));
+        assert_eq!(serde_json::from_str::<serde_json::Value>(data.lines().last().unwrap()).unwrap()["kind"], "end");
     }
 
     #[test]
@@ -4554,6 +4617,46 @@ http.createServer((req,res)=>{let body='';req.on('data',c=>body+=c);req.on('end'
         let second_data=std::fs::read_to_string(crate::core::user_data_path().join("terminal-history").join(format!("{}.jsonl",second_archive.id()))).unwrap();
         assert!(second_data.contains("SPALE_SAVED_SECOND_FINAL"));
         assert_eq!(serde_json::from_str::<serde_json::Value>(second_data.lines().last().unwrap()).unwrap()["kind"],"end");
+    }
+
+    #[test]
+    fn a_cursor_answer_is_known_among_other_keys() {
+        assert!(cursor_report("\x1b[1;1R"));
+        assert!(cursor_report("\x1b[12;80R\x1b[I"));
+        assert!(cursor_report("ls\r\x1b[3;14R"));
+        for not in ["", "\x1b[R", "\x1b[1R", "\x1b[;1R", "\x1b[1;R", "\x1b[1;2H", "\x1b[1;5A", "1;1R", "\x1b[1;1"] {
+            assert!(!cursor_report(not), "{not:?}");
+        }
+    }
+
+    #[test]
+    fn a_shell_closed_before_its_cursor_question_was_answered_still_ends_its_console_and_history() {
+        // The window asks: no renderer here answers the console's first ESC[6n, as when a tile is replaced at once.
+        let terminals = Arc::new(Terminals::for_component_test());
+        let id = terminals
+            .create(&serde_json::json!({
+                "name": "Unanswered cursor probe", "cwd": std::env::temp_dir(), "shellArgs": ["/D", "/Q"],
+            }))
+            .unwrap()["id"].as_str().unwrap().to_string();
+        let _cleanup = Cleanup(Arc::clone(&terminals), vec![id.clone()]);
+        terminals.start(&id, 120, 40).unwrap();
+        wait_until(|| terminals.pending_out.lock().unwrap().iter()
+            .any(|payload| payload["id"] == id && payload["data"].as_str().is_some_and(|data| data.contains("\x1b[6n"))));
+        let (archive, pid) = {
+            let map = terminals.inner.lock().unwrap();
+            let session = &map[&id];
+            (session.archive.clone().unwrap(), session.live.as_ref().unwrap().pid.unwrap())
+        };
+        let closer = { let terminals = Arc::clone(&terminals); let id = id.clone(); std::thread::spawn(move || terminals.close(&id)) };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !archive.status().closed {
+            assert!(Instant::now() < deadline, "the console kept waiting for its cursor answer, so its history never ended");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        closer.join().unwrap();
+        archive.wait_closed_and_flush(Duration::from_secs(2)).unwrap();
+        assert!(!running(pid));
+        assert!(terminals.pending_archive_drains.lock().unwrap().values().all(|(pending, _)| pending.status().closed));
     }
 
     #[test]

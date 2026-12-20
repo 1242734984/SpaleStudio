@@ -137,11 +137,51 @@ export function useOtherSpacesWatch(): boolean {
     const back = () => { if (Date.now() - lastRound > ROUND_MS / 2) look(); };
     look();
     const timer = setInterval(look, ROUND_MS);
+    const offTold = listenToOtherSpaces();
     window.addEventListener('focus', back);
     document.addEventListener('visibilitychange', back);
-    return () => { clearInterval(timer); window.removeEventListener('focus', back); document.removeEventListener('visibilitychange', back); };
+    return () => { clearInterval(timer); offTold(); window.removeEventListener('focus', back); document.removeEventListener('visibilitychange', back); };
   }, [on, saved]);
   return on;
+}
+
+/** How long a computer's news waits for the rest that comes with it before its SpaleSpaces are read again. */
+const TOLD_READ_MS = 150;
+/** A link that ended: its SpaleStudio closed, or the line dropped. The next look says which. */
+const ENDED_LOOK_MS = 1_500;
+
+/**
+ * Another computer's SpaleStudio tells the ones linked to it when a SpaleSpace or a terminal there is opened, closed
+ * or ends (`spaces`, from `installRemoteControl` there). Its rows here are read again then, over the link the sidebar
+ * keeps, instead of with the next round. A SpaleStudio there that does not tell yet is still asked every round.
+ */
+export function listenToOtherSpaces(): () => void {
+  const reading = new Map<string, ReturnType<typeof setTimeout>>();
+  let ended: ReturnType<typeof setTimeout> | null = null;
+  const off = window.spalestudio.onRemoteEvent?.((message) => {
+    const name = message?.computer;
+    const kind = message?.event?.kind;
+    if (!name) return;
+    if (kind === 'closed') {
+      if (!ended) ended = setTimeout(() => { ended = null; if (document.visibilityState === 'visible') void lookForOtherSpaces(); }, ENDED_LOOK_MS);
+      return;
+    }
+    if (kind !== 'spaces' || reading.has(name)) return;
+    reading.set(name, setTimeout(() => { reading.delete(name); void readSpacesOf(name); }, TOLD_READ_MS));
+  });
+  return () => { off?.(); for (const timer of reading.values()) clearTimeout(timer); if (ended) clearTimeout(ended); };
+}
+
+async function readSpacesOf(name: string): Promise<void> {
+  const call = window.spalestudio.remoteCall;
+  const row = useOtherSpaces.getState().computers.find((one) => one.name === name);
+  if (!call || !row || row.state !== 'on') return;
+  try {
+    const [listed, open] = await Promise.all([call(name, 'sessions.list', {}), call(name, 'workspaces.list', {})]);
+    if (!Array.isArray(listed?.sessions) || !Array.isArray(open?.workspaces)) return;
+    answered.set(row.id, Date.now());
+    heardSpaces(row.id, open.workspaces, listed.sessions);
+  } catch { /* the next round asks again */ }
 }
 
 /** The computer a terminal's ssh is on, by the name it is saved under, else by the name the ssh itself goes by. */

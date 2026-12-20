@@ -7,7 +7,7 @@ import { forgetOffscreenScreen, keepOffscreenScreen, offscreenSerializer, offscr
 import {
   OTHER_WORKSPACE_ID, SCREEN_ITEM_ID, TRANSCRIPT_LIMIT, TRANSCRIPT_MOST,
   decodeTranscriptCursor, editCounts, encodeTranscriptCursor, historyTranscript, listedSession, pickAnswer, ptyStarted, screenSaysWorking,
-  remoteSessionState, remoteWorkspaces, reportedTranscript, screenTranscript, toolActivity, transcriptMark, transcriptPage,
+  remoteSessionState, remoteWorkspaces, shownRemoteWorkspaces, spacesMark, reportedTranscript, screenTranscript, toolActivity, transcriptMark, transcriptPage,
   OUTPUT_MOST_LINES, promptFamily, terminalCommands, terminalTranscript,
   type RemoteItem,
 } from '../src/renderer/lib/remote-sessions-model';
@@ -275,6 +275,30 @@ const entry = (key: string, extra: Partial<OpenEntry>): OpenEntry => ({ key, kin
   ]);
   assert.deepEqual(remoteWorkspaces({ entries: [], sessions: [], listed: new Set(), currentWorkspaceId: null, swarmRoots: {} }), [], 'no synthetic row without sessions');
   groups.push('Workspaces are the sidebar rows with their tiles and swarm agents; sessions in no row go to one "default" row only when there are some');
+
+  const rows = [
+    entry('row-space', { workspaceId: 'w1', name: 'App' }),
+    entry('row-swarm', { kind: 'swarm', contents: ['swarm'], swarmWorkspaceId: 'sw1', name: 'SpaleSwarm' }),
+  ];
+  const input = { entries: rows, sessions, listed: new Set(listed), currentWorkspaceId: 'w1', swarmRoots: { sw1: 'D:\\swarm-root' } };
+  const closing = { 'row-space': 'App' };
+  assert.deepEqual(shownRemoteWorkspaces(input, closing).map((one) => [one.id, one.sessionIds]),
+    [['row-swarm', ['t3']], [OTHER_WORKSPACE_ID, ['t5', 't7']]],
+    'a SpaleSpace being closed is gone for other computers at once, and its terminals do not move to "Other sessions"');
+  assert.deepEqual(shownRemoteWorkspaces(input, {}), remoteWorkspaces(input));
+  const mark = spacesMark(rows, {}, sessions);
+  assert.equal(spacesMark(rows, {}, sessions.map((one) => ({ ...one }))), mark, 'the same rows give the same mark');
+  for (const [changed, why] of [
+    [spacesMark(rows, closing, sessions), 'a SpaleSpace began closing'],
+    [spacesMark(rows.slice(1), {}, sessions), 'a SpaleSpace closed'],
+    [spacesMark([{ ...rows[0], name: 'Renamed' }, rows[1]], {}, sessions), 'a SpaleSpace renamed'],
+    [spacesMark(rows, {}, sessions.slice(1)), 'a terminal closed'],
+    [spacesMark(rows, {}, sessions.map((one) => (one.id === 't1' ? { ...one, runtimeState: 'ended' as const } : one))), 'a terminal ended'],
+    [spacesMark(rows, {}, sessions.map((one) => (one.id === 't2' ? { ...one, name: 'Other name' } : one))), 'a terminal renamed'],
+    [spacesMark(rows, {}, [...sessions, session('t8', { workspaceId: 'w1' })]), 'a terminal opened'],
+  ] as const) assert.notEqual(changed, mark, why);
+  assert.equal(spacesMark(rows, {}, sessions.map((one) => ({ ...one, cwd: 'Z:\\elsewhere' }))), mark, 'what no sidebar shows is no news');
+  groups.push('Other computers are told when a SpaleSpace or a terminal opens, closes, ends or is renamed here, and a closing SpaleSpace is gone for them at once');
 }
 
 {

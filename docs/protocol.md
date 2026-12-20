@@ -147,6 +147,7 @@ SpaleStudio also sends messages nobody asked for in that moment, as `{"event":{�
 | --- | --- | --- |
 | `swarm` | every connection | a Swarm changed; at most once every 600 ms; read it again with `swarm.list` or `swarm.get` |
 | `chat` | every connection | a SpaleChat conversation changed; at most once every 600 ms |
+| `spaces` | every connection | a SpaleSpace or a terminal here was opened, closed, renamed or ended, or a SpaleSpace began closing; about 120 ms after the change; read them again with `workspaces.list` and `sessions.list`. Sent since 1.8.102: an older SpaleStudio sends none, so a client still asks it now and then |
 | `chat-events` | a connection watching chats | see `chat.watch`: `{ events: ChatEvent[] }`, the window's own chat events (`src/shared/chat-types.ts`), gathered over 40 ms, the pieces of one answer joined |
 | `terminal`, `terminal-data` | a connection watching that terminal | see `terminal.watch` |
 | `session`, `transcript`, `session-closed` | a connection watching sessions | see `sessions.watch` |
@@ -310,7 +311,7 @@ Types are in `src/renderer/lib/remote-sessions-model.ts`.
 | Method | Params | Result |
 | --- | --- | --- |
 | `app.info` | — | see "Versions and features" |
-| `workspaces.list` | — | `{ workspaces: RemoteWorkspace[] }`: `{ id, name, path, sessionIds }`; `path` is the folder all of a workspace's terminals stand in, else a Swarm's folder, else `null` |
+| `workspaces.list` | — | `{ workspaces: RemoteWorkspace[] }`: `{ id, name, path, sessionIds }`; `path` is the folder all of a workspace's terminals stand in, else a Swarm's folder, else `null`. One the person is closing is left out at once, as it is from the screen there, while its programs end (since 1.8.102) |
 | `workspaces.rename` | `{ workspaceId, name }`: the `id` of `workspaces.list`, a name of at most 60 characters that no other one has (since 1.8.96) | `{ ok: true }` |
 | `workspaces.show` | `{ workspaceId }`: brings a workspace with terminals to the screen there, as a press on it in the sidebar does, so that `session.create` can open a tab in it (since 1.8.96) | `{ ok: true }` |
 | `sessions.list` | — | `{ sessions: RemoteSession[] }` |

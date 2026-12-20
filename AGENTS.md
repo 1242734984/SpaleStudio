@@ -285,7 +285,10 @@ there, takes over names, agents and what they are doing but no folders, and does
 SpaleStudio or refused the sign-in until the person asks. A computer that an ssh from here already reaches but that is not
 saved is shown too (`known`), and is saved the first time something is done with it. Off in Settings > SSH
 (`otherComputersSpaces`). Each computer's answer is shown as soon as it is there (`otherSpaces:heard`), not when the slowest
-one is done. `scripts/check-other-spaces-browser.cjs` holds the interface half.
+one is done. A SpaleSpace or a terminal opened, closed or ended on a computer is told at once to every computer
+linked to it (`spaces`, `installRemoteControl` in `lib/remote-control.ts`), and their sidebars read that computer again
+then (`listenToOtherSpaces`); a SpaleSpace being closed is gone there as it is here. The round every 45 s is for a
+computer whose SpaleStudio does not tell yet. `scripts/check-other-spaces-browser.cjs` holds the interface half.
 
 ## Another computer looks like this one
 

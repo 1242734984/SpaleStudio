@@ -58,6 +58,7 @@ const VIEWS: Array<{ id: string; label: string; icon: React.ReactNode; pick: Rem
 ];
 
 const READ_AGAIN_MS = 300;
+const WATCH_RENEW_MS = 20_000;
 
 /** The chats of that computer, in SpaleChat itself. It reaches that computer on its own, so it is shown at once. */
 const ChatsThere: React.FC<{ computer: SshComputer; pick: RemotePick }> = ({ computer, pick }) => {
@@ -138,6 +139,7 @@ const RemoteStudioPage: React.FC<{ computer: SshComputer; floating: boolean }> =
 
   useEffect(() => {
     let live = true;
+    let renew: ReturnType<typeof setInterval> | null = null;
     if (!linked.current || linked.current.settled) linked.current = linking();
     const gate = linked.current;
     setPhase('connecting'); setError('');
@@ -149,11 +151,17 @@ const RemoteStudioPage: React.FC<{ computer: SshComputer; floating: boolean }> =
         if (!live) return;
         // A link that was given up on the way, for the one that answered now, said it ended: it did not.
         setPhase('ready'); setError('');
+        // That computer stops telling a watcher that did not come back within 45 s: the page comes back every 20.
         void call('sessions.watch').catch(() => undefined);
+        renew = setInterval(() => { void call('sessions.watch').catch(() => undefined); }, WATCH_RENEW_MS);
         await Promise.all([readTerminals(), readOverview()]);
       } catch (failure) { gate.fail(failure); if (live) { setPhase('failed'); setError(reason(failure)); } }
     })();
-    return () => { live = false; void Promise.resolve().then(() => call('sessions.unwatch')).catch(() => undefined); };
+    return () => {
+      live = false;
+      if (renew) clearInterval(renew);
+      void Promise.resolve().then(() => call('sessions.unwatch')).catch(() => undefined);
+    };
   }, [computer, tries]);
 
   useEffect(() => {
@@ -166,7 +174,7 @@ const RemoteStudioPage: React.FC<{ computer: SshComputer; floating: boolean }> =
       if (event?.kind === 'terminal' || event?.kind === 'terminal-data') { if (event.sessionId) showScreen(computer.name, event as ScreenEvent); return; }
       if (event?.kind === 'transcript' || event?.kind === 'chat' || event?.kind === 'chat-events') return;
       if (event?.kind === 'closed') { setPhase('failed'); setError(`The connection to ${computer.name} ended.`); return; }
-      wanted.add(event?.kind === 'session' || event?.kind === 'session-closed' ? 'terminals' : 'rest');
+      wanted.add(event?.kind === 'session' || event?.kind === 'session-closed' || event?.kind === 'spaces' ? 'terminals' : 'rest');
       if (timer) return;
       timer = setTimeout(() => {
         const now = wanted; wanted = new Set(); timer = null;

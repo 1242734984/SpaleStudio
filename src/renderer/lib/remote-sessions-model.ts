@@ -380,6 +380,27 @@ function sharedFolder(sessions: readonly TerminalSession[]): string | null {
   return folders.size === 1 ? [...folders.values()][0] : null;
 }
 
+/**
+ * What another computer's sidebar shows of this one, as one string: the SpaleSpaces open here and the terminals, each
+ * with what its row is drawn from. When it changes, the computers linked to this one are told at once (`spaces`).
+ */
+export function spacesMark(entries: readonly Pick<OpenEntry, 'key' | 'name' | 'workspaceId' | 'swarmWorkspaceId' | 'contents'>[],
+  closing: Readonly<Record<string, string>>,
+  sessions: readonly Pick<TerminalSession, 'id' | 'name' | 'workspaceId' | 'cliId' | 'isActive' | 'runtimeState' | 'launchState' | 'background'>[]): string {
+  return JSON.stringify([
+    entries.map((one) => [one.key, one.name, one.workspaceId ?? '', one.swarmWorkspaceId ?? '', one.contents.join(','), one.key in closing]),
+    sessions.map((one) => [one.id, one.name, one.workspaceId ?? '', one.cliId ?? '', one.isActive, one.runtimeState ?? '', one.launchState ?? '', !!one.background]),
+  ]);
+}
+
+/**
+ * The SpaleSpaces as other computers see them. One the person closed here is gone at once, as it is from the screen
+ * here, while its programs are still being ended: its terminals stay in it, so they do not stand under "Other sessions".
+ */
+export function shownRemoteWorkspaces(input: Parameters<typeof remoteWorkspaces>[0], closing: Readonly<Record<string, string>>): RemoteWorkspace[] {
+  return remoteWorkspaces(input).filter((one) => !(one.id in closing));
+}
+
 export function remoteWorkspaces(input: {
   entries: readonly OpenEntry[];
   sessions: readonly TerminalSession[];

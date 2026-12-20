@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 const FLUSH_INTERVAL: Duration = Duration::from_millis(33);
 const FLUSH_BYTES: usize = 32 * 1024;
 const DSR_QUERY: &[u8] = b"\x1b[6n";
-const DSR_REPLY: &[u8] = b"\x1b[1;1R";
+pub(crate) const DSR_REPLY: &[u8] = b"\x1b[1;1R";
 
 pub fn pump(
     chunks: Receiver<Vec<u8>>,

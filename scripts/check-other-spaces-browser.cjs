@@ -7,9 +7,10 @@ const { inBrowser } = require('./fixture-browser.cjs');
 const module_ = String.raw `
 import React from 'react';import {createRoot} from 'react-dom/client';
 import '/styles/tokens.css';import '/styles/themes.css';import '/styles/global.css';import '/styles/components.css';import '/components/browser/browser.css';
-const f=window.__fixture={asked:[],remote:[],saved:{},answer:{computers:[]}};
+const f=window.__fixture={asked:[],remote:[],saved:{},answer:{computers:[]},events:[]};
 const base={otherSpaces:async again=>{f.asked.push(again);return structuredClone(f.answer);},getSettings:async()=>null,
  remoteConnect:async(reach,name)=>{f.remote.push(['connect',reach.host,name]);return{};},
+ onRemoteEvent:cb=>{f.events.push(cb);return()=>{f.events=f.events.filter(one=>one!==cb);};},
  remoteCall:async(name,method,params)=>{f.remote.push([method,name]);return method==='terminal.list'?[{id:'h1',name:'Rey',type:'agent',cliId:'claude',isActive:true},{id:'h2',name:'Pip',type:'agent',cliId:'codex',isActive:true},{id:'h9',name:'Another',type:'shell',isActive:true}]:method==='overview'?{swarms:[],chats:[]}:method==='sessions.list'?{sessions:f.on.computers[0].spaces.flatMap(s=>s.shells.map(({cli,...t})=>({...t,cliId:cli,workspaceId:s.id})))}:method==='workspaces.list'?{workspaces:f.on.computers[0].spaces.map(s=>({id:s.id,name:s.name,sessionIds:s.terminals}))}:method==='chat.read'?{id:params.id,title:'Plan the week',items:[]}:true;}};
 window.spalestudio=new Proxy(base,{get(t,k){if(k in t)return t[k];if(typeof k!=='string'||k==='then'||k==='toJSON')return undefined;return()=>k.startsWith('on')?()=>{}:Promise.resolve(null);}});
 const {useSettingsStore}=await import('/stores/settings-store.ts');
@@ -114,6 +115,16 @@ void inBrowser({ name: 'other-spaces', port: 5244, module: module_, viewport: [1
   await settle(`document.querySelectorAll('#set .sss-line').length>=4`);
   await check('Settings says what each saved computer answered, and who may ask', `(()=>{const t=document.querySelector('#set').textContent;return t.includes('2 SpaleSpaces open: Harbour notes')&&t.includes('Off, or out of reach now.')&&t.includes('secret token')&&document.querySelector('#set .sss-switch').checked})()`);
   await shot('settings-dark', '#set');
+  const tell = `__fixture.events.forEach(cb=>cb({computer:'Harbour',event:{kind:'spaces'}}))`;
+  await evaluate(`(()=>{const f=__fixture;f.asked.length=0;f.remote.length=0;f.keep=f.on.computers[0].spaces;f.on.computers[0].spaces=f.keep.slice(0,1);${tell};return true})()`);
+  await settle(`${group('Harbour')}.querySelectorAll('.sb-row-label').length===1`);
+  await check('A SpaleSpace closed on another computer is gone here as soon as that computer tells, not with the next round', `(()=>{const g=${group('Harbour')};return ([...g.querySelectorAll('.sb-row-label')].map(n=>n.textContent).join('|')==='Harbour notes'&&__fixture.asked.length===0&&__fixture.remote.some(r=>r[0]==='workspaces.list'&&r[1]==='Harbour'))||g.textContent})()`);
+  await evaluate(`(()=>{const f=__fixture,s=f.keep[0];f.on.computers[0].spaces=[{...s,terminals:['h1'],shells:s.shells.slice(0,1)}];${tell};return true})()`);
+  await settle(`${group('Harbour')}.querySelectorAll('.sb-sub-label').length===1`);
+  await check('So is a terminal closed there', `[...${group('Harbour')}.querySelectorAll('.sb-sub-label')].map(n=>n.textContent).join()==='Rey'&&__fixture.asked.length===0`);
+  await evaluate(`(()=>{const f=__fixture;f.on.computers[0].spaces=f.keep;${tell};return true})()`);
+  await settle(`${group('Harbour')}.querySelectorAll('.sb-row-label').length===2&&${group('Harbour')}.querySelectorAll('.sb-sub-label').length===3`);
+  await check('And what opens there is back as soon as it is told', `__fixture.asked.length===0`);
   await evaluate(`__fixture.asked.length=0;document.querySelector('#set .sss-btn').click();true`);
   await settle(`__fixture.asked.includes(true)`);
   await check('Ask again also asks the ones that were left alone', `__fixture.asked.includes(true)`);

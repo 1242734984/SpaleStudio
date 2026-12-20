@@ -5,6 +5,8 @@ import { useTerminalStore, terminalInstances, terminalSerializeAddons } from '..
 import { useFileExplorerStore } from '../stores/file-explorer-store';
 import { recentSpaceFolders } from './recent-space-folders';
 import { useOpenWorkspacesStore } from '../stores/open-workspaces-store';
+import { useClosingWorkspacesStore } from '../stores/closing-workspaces-store';
+import { spacesMark } from './remote-sessions-model';
 import { swarmController } from './swarm/controller';
 import { safeSwarm } from './automation-contract';
 import { prepareSwarmOptions } from './automation-swarm-options';
@@ -290,11 +292,28 @@ export function installRemoteControl(): void {
       .then((result) => reply({ result: result ?? null }))
       .catch((error) => reply({ error: String((error as Error)?.message ?? error).replace(/^Error:\s*/, '') }));
   });
-  let queued: ReturnType<typeof setTimeout> | null = null;
-  const changed = (kind: string) => {
-    if (queued) return;
-    queued = setTimeout(() => { queued = null; void window.spalestudio.remoteControlNotify?.({ kind }); }, 600);
+  // Each kind waits on its own: a change of one never swallows a change of another that came in the same moment.
+  const queued = new Map<string, ReturnType<typeof setTimeout>>();
+  const changed = (kind: string, wait = 600) => {
+    if (queued.has(kind)) return;
+    queued.set(kind, setTimeout(() => { queued.delete(kind); void window.spalestudio.remoteControlNotify?.({ kind }); }, wait));
   };
   useSwarmStore.subscribe((state, prev) => { if (state.swarms !== prev.swarms) changed('swarm'); });
   useChatStore.subscribe((state, prev) => { if (state.threads !== prev.threads) changed('chat'); });
+  // The SpaleSpaces and terminals here, as other computers' sidebars show them: a terminal or a SpaleSpace opened,
+  // closed or ended here is told to every computer linked to this one at once, and they read them again.
+  let spaces = '';
+  const spacesChanged = () => {
+    const now = spacesMark(useOpenWorkspacesStore.getState().entries, useClosingWorkspacesStore.getState().names, useTerminalStore.getState().sessions);
+    if (now === spaces) return;
+    spaces = now;
+    changed('spaces', SPACES_TOLD_MS);
+  };
+  spaces = spacesMark(useOpenWorkspacesStore.getState().entries, useClosingWorkspacesStore.getState().names, useTerminalStore.getState().sessions);
+  useTerminalStore.subscribe((state, prev) => { if (state.sessions !== prev.sessions) spacesChanged(); });
+  useOpenWorkspacesStore.subscribe((state, prev) => { if (state.entries !== prev.entries) spacesChanged(); });
+  useClosingWorkspacesStore.subscribe((state, prev) => { if (state.names !== prev.names) spacesChanged(); });
 }
+
+/** How long a change of the SpaleSpaces here waits for the ones that come with it before it is told. */
+const SPACES_TOLD_MS = 120;

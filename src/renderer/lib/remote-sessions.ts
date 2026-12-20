@@ -4,6 +4,7 @@ import { promptForTail, type AgentPrompt } from '../../shared/agent-prompt';
 import { buildGridLayout, terminalInstances, useTerminalStore } from '../stores/terminal-store';
 import { useNotificationStore, type SpaleNotification } from '../stores/notification-store';
 import { ensureWorkspace, useOpenWorkspacesStore } from '../stores/open-workspaces-store';
+import { useClosingWorkspacesStore } from '../stores/closing-workspaces-store';
 import { spaceNameError, useEnhancedWorkspaceStore } from '../stores/enhanced-workspace-store';
 import { useSwarmStore } from '../stores/swarm-store';
 import { useTerminalRemoteStore } from '../stores/terminal-remote-store';
@@ -28,7 +29,7 @@ import { supportsNativeHistoryVerification } from './native-history-capabilities
 import { forgetOffscreenScreen, keepOffscreenScreen, offscreenScreenIds, offscreenTerminal } from './offscreen-screens';
 import {
   FIRST_PROMPT_RETRY, OTHER_WORKSPACE_ID, REMOTE_PROTOCOL, SEND_ANOTHER_WAY,
-  historyTranscript, listedSession, pickAnswer, promptFamily, ptyStarted, remoteSessionState, screenSaysWorking, terminalCommands, terminalTranscript, remoteWorkspaces, reportedTranscript,
+  historyTranscript, listedSession, pickAnswer, promptFamily, ptyStarted, remoteSessionState, screenSaysWorking, terminalCommands, terminalTranscript, shownRemoteWorkspaces, reportedTranscript,
   screenTranscript, transcriptMark, transcriptPage,
   type RemoteItem, type RemoteSession, type RemoteSessionState, type RemoteWorkspace, type TerminalCommand,
 } from './remote-sessions-model';
@@ -277,13 +278,13 @@ async function snapshot(): Promise<{ sessions: RemoteSession[]; workspaces: Remo
   for (const id of [...terminalReads.keys()]) if (!all.some((s) => s.id === id)) terminalReads.delete(id);
   for (const id of [...madeHeadless]) if (!all.some((s) => s.id === id)) madeHeadless.delete(id);
   for (const id of [...terminalSeen.keys()]) if (!all.some((s) => s.id === id)) terminalSeen.delete(id);
-  const workspaces = remoteWorkspaces({
+  const workspaces = shownRemoteWorkspaces({
     entries: useOpenWorkspacesStore.getState().entries,
     sessions: all,
     listed: new Set(live.map((s) => s.id)),
     currentWorkspaceId: useEnhancedWorkspaceStore.getState().currentWorkspaceId,
     swarmRoots: Object.fromEntries(Object.values(useSwarmStore.getState().swarms).map((s) => [s.workspaceId, s.rootPath])),
-  });
+  }, useClosingWorkspacesStore.getState().names);
   const workspaceOf = new Map(workspaces.flatMap((w) => w.sessionIds.map((id) => [id, w.id] as const)));
   const prompts = pendingPrompts();
   return { sessions: live.map((s) => remoteSessionOf(s, prompts, workspaceOf.get(s.id) ?? null, startedIn(native, s))), workspaces, live };
