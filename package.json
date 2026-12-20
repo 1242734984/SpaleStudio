@@ -1,6 +1,6 @@
 {
   "name": "spalestudio",
-  "version": "1.8.100",
+  "version": "1.8.101",
   "description": "SpaleStudio desktop workspace. React and TypeScript renderer with the Rust/Tauri shell in src-tauri; Windows WebView2 runtime.",
   "license": "MIT",
   "author": "spixyy7",

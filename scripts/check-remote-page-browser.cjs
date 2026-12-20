@@ -6,13 +6,14 @@ import React from 'react';import {createRoot} from 'react-dom/client';
 import '/styles/tokens.css';import '/styles/themes.css';import '/styles/global.css';import '/styles/components.css';import '/styles/terminal.css';import '/styles/folder-picker.css';
 import '@xterm/xterm/css/xterm.css';
 const f=window.__fixture={calls:[],events:[],hear:new Set(),emit:e=>[...f.hear].forEach(l=>l(e))};
+f.held=new Promise(r=>{f.letIn=r;});
 const now=Date.now();
 const sess=(id,name,cliId,state,ws,cwd='C:\\work\\harbour')=>({id,name,cliId,kind:cliId?'agent':'terminal',state,cwd,workspaceId:ws,question:state==='asking'?'Run npm test?':null});
 f.sessions=[sess('h1','Rey','claude','working','s1'),sess('h2','Pip','codex','asking','s1'),sess('h3','Shell',null,'idle','s1'),sess('h9','Sol','gemini','idle','s2')];
 f.spaces=[{id:'s1',name:'Harbour notes',sessionIds:['h1','h2','h3']},{id:'s2',name:'Second one',sessionIds:['h9']}];
 const screen=n=>'\x1b[38;5;209m● \x1b[0m\x1b[1m'+n+'\x1b[0m\r\n\r\n  Reading the notes of the harbour, then the plan for the week.\r\n\r\n\x1b[32m+\x1b[0m const boats = await list();\r\n\x1b[31m-\x1b[0m const boats = [];\r\n\r\n> ';
 const base={getSettings:async()=>null,
- remoteConnect:async()=>({}),onRemoteEvent:cb=>{const l=e=>cb({computer:'Harbour',event:e});f.hear.add(l);return()=>f.hear.delete(l);},
+ remoteConnect:async()=>{await f.held;return{};},remoteSeen:async()=>({'sessions.list':{sessions:f.sessions},'workspaces.list':{workspaces:f.spaces}}),onRemoteEvent:cb=>{const l=e=>cb({computer:'Harbour',event:e});f.hear.add(l);return()=>f.hear.delete(l);},
  showConfirmDialog:async()=>true,
  sshAgentClis:async()=>['claude','codex','gemini'],
  sshFilesList:async(reach,key,path)=>{f.calls.push(['files',path]);const at=path||'/C:/Users/me';return{path:at,entries:[{name:'Documents',dir:true,size:0},{name:'harbour',dir:true,size:0},{name:'.config',dir:true,size:0},{name:'note.txt',dir:false,size:3}]};},
@@ -46,6 +47,9 @@ const button = (inside, text) => `[...document.querySelectorAll('${inside} butto
 void inBrowser({ name: 'remote-page', port: 5292, module: module_, viewport: [1200, 800], packages: ['@xterm/xterm', '@xterm/addon-webgl'], run: async ({ check, evaluate, settle, shot, theme, delay }) => {
   const open = space => evaluate(`__fixture.page.getState().open(__fixture.harbour,${space});true`);
   await open(`{id:'s1',name:'Harbour notes',terminals:['h1','h2','h3']}`);
+  await settle(`document.querySelectorAll('.rst-tile').length===3`);
+  await check('What that computer said last is shown at once, before the link to it is there, and nothing is asked of it until then', `__fixture.calls.length===0||JSON.stringify(__fixture.calls)`);
+  await evaluate(`__fixture.letIn();true`);
   await settle(`document.querySelectorAll('.rst-tile').length===3&&__fixture.did('terminal.watch').length>=3`);
   await check('It fills the main area under the title bar, not a window over it', `(()=>{const p=document.querySelector('.rst').getBoundingClientRect(),m=document.querySelector('.app-main').getBoundingClientRect();return (Math.abs(p.width-m.width)<3&&Math.abs(p.bottom-m.bottom)<3&&Math.abs(p.top-m.top-40)<3)||JSON.stringify([p,m])})()`);
   await check('The terminals of that SpaleSpace alone, side by side, with the agent and what it asks', `(()=>{const t=[...document.querySelectorAll('.rst-tile')];return (t.map(n=>n.querySelector('.terminal-session-name').textContent).join()==='Rey,Pip,Shell'&&t[1].textContent.includes('waiting for you')&&t[1].textContent.includes('Run npm test?')&&new Set(t.map(n=>Math.round(n.getBoundingClientRect().top))).size===1)||t.map(n=>n.textContent).join('|')})()`);
@@ -94,6 +98,7 @@ void inBrowser({ name: 'remote-page', port: 5292, module: module_, viewport: [12
   await evaluate(`__fixture.page.getState().go({kind:'chat',id:'c1'});true`);
   await settle(`document.querySelector('.rst .chat-transcript')?.textContent.includes('The harbour walk')`);
   await check('Its chats are SpaleChat, with what is written there and the composer to answer', `[...document.querySelectorAll('.rst .cth-row')].some(n=>n.textContent.includes('Plan the week'))&&!!document.querySelector('.rst .asg-composer textarea')`);
+  await check('And SpaleChat only: no head of that computer above it', `!document.querySelector('.rst .rst-hd')`);
   await shot('chat', '.rst');
   await evaluate(`__fixture.page.getState().go({kind:'new',what:'swarm'});true`);
   await settle(`!!document.querySelector('.rst-form')`);

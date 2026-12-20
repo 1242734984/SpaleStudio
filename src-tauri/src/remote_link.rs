@@ -15,6 +15,8 @@ struct Link {
     pending: Arc<Mutex<HashMap<u64, Sender<Value>>>>,
     next: AtomicU64,
     alive: Arc<AtomicBool>,
+    /// It is the link of that computer here: only then does its end say so.
+    kept: Arc<AtomicBool>,
 }
 
 type Relays = Arc<Mutex<HashMap<u64, TcpStream>>>;
@@ -122,91 +124,129 @@ fn knock(local: u16) -> Result<TcpStream, String> {
 type Answers = Vec<Result<Value, String>>;
 
 /// Questions to the SpaleStudio on another computer, with an answer, or why there is none, for each of them in turn.
-/// Unlike `connect` it starts nothing there, and when no link to it is open it asks over an ssh of its own, which ends
-/// with the answers, or with this program.
+/// Unlike `connect` it starts nothing there. The link it opens stays, so a page of that computer opened later has it
+/// at once instead of after two sign-ins there, which take seconds each on a slow line.
 pub fn ask_each(computer: &Value, name: &str, methods: &[&str], wait: Duration) -> Result<Answers, String> {
-    let link = links().lock().unwrap_or_else(|e| e.into_inner()).get(name).cloned();
-    if let Some(link) = link.filter(|link| link.alive.load(Ordering::SeqCst)) {
-        return Ok(methods.iter().map(|method| ask(&link, method, json!({}), wait)).collect());
-    }
-    if let Some((local, token)) = own_host() {
-        let stream = knock(local)?;
-        return answers(stream.try_clone().map_err(|e| e.to_string())?, stream, &token, methods, wait);
-    }
-    // Where it listens is read once and kept for as long as it answers there: it changes only when it starts again.
-    static KNOWN: OnceLock<Mutex<HashMap<String, (u16, String)>>> = OnceLock::new();
-    let known = KNOWN.get_or_init(Default::default);
-    let key = format!("{}@{}:{}", computer["user"].as_str().unwrap_or(""), computer["host"].as_str().unwrap_or(""), computer["port"]);
-    let kept = known.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
-    if let Some((port, token)) = kept {
-        match ask_through(computer, port, &token, methods, wait) {
-            Err(error) if error == ENDED => { known.lock().unwrap_or_else(|e| e.into_inner()).remove(&key); }
-            answer => return answer,
-        }
-    }
-    let (port, token) = host_there(computer)?;
-    let answer = ask_through(computer, port, &token, methods, wait);
-    if !matches!(&answer, Err(error) if error == ENDED) { known.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (port, token)); }
-    answer
+    let (link, _) = linked(computer, name)?;
+    let until = Instant::now() + wait;
+    let asked: Vec<_> = methods.iter().map(|method| put(&link, method, json!({}))).collect();
+    let told: Answers = asked.into_iter().map(|one| one.and_then(|(id, answer)| take(&link, id, &answer, until))).collect();
+    if told.iter().any(|one| matches!(one, Err(why) if why == LATE)) { stuck(name, &link); }
+    if let Some(Err(why)) = told.iter().all(Result::is_err).then(|| told.first()).flatten() { return Err(why.clone()); }
+    for (method, answer) in methods.iter().zip(&told) { if let Ok(answer) = answer { keep(name, method, &json!({}), answer); } }
+    Ok(told)
 }
 
 const ENDED: &str = "The connection to that computer ended.";
+const LATE: &str = "That computer's SpaleStudio did not answer in time.";
+const HELLO: Duration = Duration::from_secs(8);
 
-fn ask_through(computer: &Value, port: u16, token: &str, methods: &[&str], wait: Duration) -> Result<Answers, String> {
-    let mut ssh = crate::sshremote::through(computer, port)?;
-    let answer = match (ssh.stdin.take(), ssh.stdout.take()) {
-        (Some(to), Some(from)) => answers(to, from, token, methods, wait),
-        _ => Err("That computer's SpaleStudio could not be reached.".into()),
-    };
-    let _ = ssh.kill();
-    let _ = ssh.wait();
-    answer
+/// Where the SpaleStudio on each computer listens there, and its token. Reading it is a sign-in there of its own, so
+/// it is read once and kept for as long as it answers there: it changes only when that one starts again.
+fn hosts() -> &'static Mutex<HashMap<String, (u16, String)>> {
+    static HOSTS: OnceLock<Mutex<HashMap<String, (u16, String)>>> = OnceLock::new();
+    HOSTS.get_or_init(Default::default)
+}
+/// The sidebar has a saved computer without a port, a page with port 0: both are the same one.
+fn host_key(computer: &Value) -> String {
+    let port = computer["port"].as_u64().filter(|port| *port > 0).unwrap_or(22);
+    format!("{}@{}:{port}", computer["user"].as_str().unwrap_or("").trim(), computer["host"].as_str().unwrap_or("").trim().to_lowercase())
+}
+fn where_there(computer: &Value, fresh: bool) -> Result<(u16, String), String> {
+    let key = host_key(computer);
+    if !fresh { if let Some(kept) = hosts().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() { return Ok(kept); } }
+    let found = host_there(computer)?;
+    hosts().lock().unwrap_or_else(|e| e.into_inner()).insert(key, found.clone());
+    Ok(found)
 }
 
-/// The answers to the questions, past everything else the other side sends on its own. No answer at all is an error.
-fn answers(mut to: impl Write, from: impl Read + Send + 'static, token: &str, methods: &[&str], wait: Duration) -> Result<Answers, String> {
-    let mut asked = format!("{}\n", json!({ "token": token, "mode": "control" }));
-    for (at, method) in methods.iter().enumerate() { asked += &format!("{}\n", json!({ "id": at + 1, "method": method, "params": {} })); }
-    to.write_all(asked.as_bytes()).and_then(|()| to.flush()).map_err(|_| "That computer's SpaleStudio could not be reached.".to_string())?;
-    let (found, answer) = channel();
-    let most = methods.len() as u64;
-    std::thread::Builder::new().name("remote-question".into()).spawn(move || {
-        for line in BufReader::new(from).lines() {
-            let Ok(line) = line else { break };
-            let Ok(message) = serde_json::from_str::<Value>(line.trim()) else { continue };
-            if message["id"].as_u64().is_some_and(|id| (1..=most).contains(&id)) && found.send(message).is_err() { break; }
-        }
-    }).map_err(|e| e.to_string())?;
-    let until = Instant::now() + wait;
-    let mut told: Vec<Option<Result<Value, String>>> = methods.iter().map(|_| None).collect();
-    let mut why = String::new();
-    while told.iter().any(Option::is_none) {
-        match answer.recv_timeout(until.saturating_duration_since(Instant::now())) {
-            Ok(message) => {
-                let at = message["id"].as_u64().unwrap_or(1) as usize - 1;
-                told[at] = Some(match message["error"].as_str() { Some(error) => Err(error.to_string()), None => Ok(message["result"].clone()) });
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => { why = "That computer's SpaleStudio did not answer in time.".into(); break; }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => { why = ENDED.into(); break; }
-        }
+/// One opening at a time for each computer: the sidebar and a page asking together share the one link.
+fn gate(name: &str) -> Arc<Mutex<()>> {
+    static GATES: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    GATES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).entry(name.to_string()).or_default().clone()
+}
+
+fn live(name: &str) -> Option<Arc<Link>> {
+    links().lock().unwrap_or_else(|e| e.into_inner()).get(name).filter(|link| link.alive.load(Ordering::SeqCst)).cloned()
+}
+
+fn end(link: &Link) { let _ = link.writer.lock().unwrap_or_else(|e| e.into_inner()).shutdown(std::net::Shutdown::Both); }
+
+/// A link whose answer did not come is not asked again: on a line that loses large packets, what comes after the lost
+/// answer waits behind it for good. Its ssh goes with it, since the same holds there, and the next link is a new one.
+fn stuck(name: &str, link: &Arc<Link>) {
+    let mut open = links().lock().unwrap_or_else(|e| e.into_inner());
+    if open.get(name).is_some_and(|now| Arc::ptr_eq(now, link)) { open.remove(name); }
+    drop(open);
+    end(link);
+    crate::sshremote::forward_stop_others(&format!("{name} SpaleStudio"), 0);
+}
+
+/// A new link that its SpaleStudio greeted, with what it said.
+fn greeted(computer: &Value, name: &str, fresh: bool) -> Result<(Arc<Link>, Value), String> {
+    let link = open(computer, name, fresh)?;
+    match ask(&link, "hello", json!({}), HELLO) {
+        Ok(hello) => Ok((link, hello)),
+        Err(why) => { stuck(name, &link); hosts().lock().unwrap_or_else(|e| e.into_inner()).remove(&host_key(computer)); Err(why) }
     }
-    if told.iter().all(Option::is_none) { return Err(why); }
-    Ok(told.into_iter().map(|one| one.unwrap_or_else(|| Err(why.clone()))).collect())
 }
 
-fn open(computer: &Value, name: &str) -> Result<Arc<Link>, String> {
+/// The link to that computer's SpaleStudio, the open one or a new one, and the greeting when it is new. It starts
+/// nothing there: when it is closed there, this fails.
+fn linked(computer: &Value, name: &str) -> Result<(Arc<Link>, Option<Value>), String> {
+    if let Some(link) = live(name) { return Ok((link, None)); }
+    let gate = gate(name);
+    let _one = gate.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(link) = live(name) { return Ok((link, None)); }
+    let known = own_host().is_none() && hosts().lock().unwrap_or_else(|e| e.into_inner()).contains_key(&host_key(computer));
+    let (link, hello) = match greeted(computer, name, false) {
+        // What was kept may be from before it started again there: read where it is now.
+        Err(_) if known => greeted(computer, name, true)?,
+        other => other?,
+    };
+    link.kept.store(true, Ordering::SeqCst);
+    if let Some(old) = links().lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_string(), link.clone()) { end(&old); }
+    Ok((link, Some(hello)))
+}
+
+/// What each computer last answered to the questions that only read, so that a page of it shows that at once and
+/// asks again behind it. Kept here only, for as long as this program runs.
+const KEPT: [&str; 5] = ["sessions.list", "workspaces.list", "overview", "chats.list", "app.info"];
+fn seen() -> &'static Mutex<HashMap<String, serde_json::Map<String, Value>>> {
+    static SEEN: OnceLock<Mutex<HashMap<String, serde_json::Map<String, Value>>>> = OnceLock::new();
+    SEEN.get_or_init(Default::default)
+}
+fn keep(name: &str, method: &str, params: &Value, answer: &Value) {
+    if !KEPT.contains(&method) || params.as_object().is_some_and(|asked| !asked.is_empty()) { return; }
+    seen().lock().unwrap_or_else(|e| e.into_inner()).entry(name.to_string()).or_default().insert(method.to_string(), answer.clone());
+}
+/// `remoteSeen`: those answers of that computer, by question.
+pub fn last_seen(name: &str) -> Value { Value::Object(seen().lock().unwrap_or_else(|e| e.into_inner()).get(name).cloned().unwrap_or_default()) }
+
+fn open(computer: &Value, name: &str, fresh: bool) -> Result<Arc<Link>, String> {
     let (local, token) = match own_host() {
         Some(own) => own,
         None => {
-            let (port, token) = host_there(computer)?;
-            (crate::sshremote::forward(computer, &format!("{name} SpaleStudio"), port)?["localPort"].as_u64().unwrap_or(0) as u16, token)
+            let (port, token) = where_there(computer, fresh)?;
+            let label = format!("{name} SpaleStudio");
+            // The way to where it listened before it started again leads nowhere now.
+            crate::sshremote::forward_stop_others(&label, port);
+            (crate::sshremote::forward(computer, &label, port)?["localPort"].as_u64().unwrap_or(0) as u16, token)
         }
     };
+    link_at(local, &token, computer, name)
+}
+
+/// A link over the port here that leads to that computer's SpaleStudio, greeted with its token.
+fn link_at(local: u16, token: &str, computer: &Value, name: &str) -> Result<Arc<Link>, String> {
     let stream = knock(local)?;
     let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
     writer.write_all(format!("{}\n", json!({ "token": token, "mode": "control" })).as_bytes()).map_err(|e| e.to_string())?;
-    let link = Arc::new(Link { writer: Arc::new(Mutex::new(writer)), pending: Arc::new(Mutex::new(HashMap::new())), next: AtomicU64::new(1), alive: Arc::new(AtomicBool::new(true)) });
-    let (pending, alive, who) = (link.pending.clone(), link.alive.clone(), name.to_string());
+    let link = Arc::new(Link {
+        writer: Arc::new(Mutex::new(writer)), pending: Arc::new(Mutex::new(HashMap::new())), next: AtomicU64::new(1),
+        alive: Arc::new(AtomicBool::new(true)), kept: Arc::new(AtomicBool::new(false)),
+    });
+    let (pending, alive, kept, who) = (link.pending.clone(), link.alive.clone(), link.kept.clone(), name.to_string());
     let (browser_writer, there) = (link.writer.clone(), computer.clone());
     let relays: Relays = Arc::new(Mutex::new(HashMap::new()));
     std::thread::Builder::new().name("remote-link".into()).spawn(move || {
@@ -225,62 +265,82 @@ fn open(computer: &Value, name: &str) -> Result<Arc<Link>, String> {
         }
         alive.store(false, Ordering::SeqCst);
         for (_, socket) in relays.lock().unwrap_or_else(|e| e.into_inner()).drain() { let _ = socket.shutdown(std::net::Shutdown::Both); }
-        crate::browser_bridge::remote_gone(&who);
-        for (_, answer) in pending.lock().unwrap_or_else(|e| e.into_inner()).drain() { let _ = answer.send(json!({ "error": "The connection to that computer ended." })); }
-        if let Some(events) = EVENTS.get() { events(&who, json!({ "kind": "closed" })); }
+        for (_, answer) in pending.lock().unwrap_or_else(|e| e.into_inner()).drain() { let _ = answer.send(json!({ "error": ENDED })); }
+        // A link that was only tried, and given up here, was never that computer's link: its end is no news.
+        if kept.load(Ordering::SeqCst) {
+            crate::browser_bridge::remote_gone(&who);
+            if let Some(events) = EVENTS.get() { events(&who, json!({ "kind": "closed" })); }
+        }
     }).map_err(|e| e.to_string())?;
     Ok(link)
 }
 
-fn ask(link: &Link, method: &str, params: Value, wait: Duration) -> Result<Value, String> {
-    if !link.alive.load(Ordering::SeqCst) { return Err("The connection to that computer ended.".into()); }
+/// A question sent over the link, with where its answer will come.
+fn put(link: &Link, method: &str, params: Value) -> Result<(u64, std::sync::mpsc::Receiver<Value>), String> {
+    if !link.alive.load(Ordering::SeqCst) { return Err(ENDED.into()); }
     let id = link.next.fetch_add(1, Ordering::SeqCst);
     let (tx, rx) = channel();
     link.pending.lock().unwrap_or_else(|e| e.into_inner()).insert(id, tx);
     let line = format!("{}\n", json!({ "id": id, "method": method, "params": params }));
     if link.writer.lock().unwrap_or_else(|e| e.into_inner()).write_all(line.as_bytes()).is_err() {
         link.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-        return Err("The connection to that computer ended.".into());
+        return Err(ENDED.into());
     }
-    match rx.recv_timeout(wait) {
+    Ok((id, rx))
+}
+
+fn take(link: &Link, id: u64, answer: &std::sync::mpsc::Receiver<Value>, until: Instant) -> Result<Value, String> {
+    match answer.recv_timeout(until.saturating_duration_since(Instant::now())) {
         Ok(answer) => match answer["error"].as_str() { Some(error) => Err(error.to_string()), None => Ok(answer["result"].clone()) },
-        Err(_) => { link.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id); Err("That computer's SpaleStudio did not answer in time.".into()) }
+        Err(_) => { link.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id); Err(LATE.into()) }
     }
 }
 
+fn ask(link: &Link, method: &str, params: Value, wait: Duration) -> Result<Value, String> {
+    let (id, answer) = put(link, method, params)?;
+    take(link, id, &answer, Instant::now() + wait)
+}
+
 pub fn connect(computer: &Value, name: &str) -> Result<Value, String> {
-    if let Some(link) = links().lock().unwrap_or_else(|e| e.into_inner()).get(name).cloned() {
-        if let Ok(hello) = ask(&link, "hello", json!({}), Duration::from_secs(8)) { return Ok(hello); }
+    if let Some(link) = live(name) {
+        if let Ok(hello) = ask(&link, "hello", json!({}), HELLO) { return Ok(hello); }
+        // It stopped answering: a new one is opened in its place.
+        stuck(name, &link);
     }
-    let attempt = || -> Result<(Arc<Link>, Value), String> {
-        let link = open(computer, name)?;
-        let hello = ask(&link, "hello", json!({}), Duration::from_secs(8))?;
-        Ok((link, hello))
-    };
-    let (link, hello) = match attempt() {
+    let (link, hello) = match linked(computer, name) {
         Ok(found) => found,
-        Err(_) => {
-            if !crate::terminal_host::auto_start_in(crate::sshremote::read_small_text(computer, SETTINGS_THERE).ok().as_deref()) {
-                return Err(format!("SpaleStudio is not open on {name}, and starting it from your other computers is turned off there. Open it on {name}, or turn it back on in Settings > SSH > This computer there."));
-            }
-            crate::sshremote::run_there(computer, r#"schtasks /run /tn "\SpaleStudio\Open SpaleStudio""#)
-                .map_err(|_| format!("SpaleStudio is not open on {name}, and it could not be started from here. Open it there, or allow it in Settings > SSH on {name}."))?;
-            let until = Instant::now() + Duration::from_secs(90);
-            loop {
-                std::thread::sleep(Duration::from_secs(3));
-                if let Ok(found) = attempt() { break found; }
-                if Instant::now() > until { return Err(format!("SpaleStudio started on {name} but did not get ready.")); }
-            }
-        }
+        Err(_) => started(computer, name)?,
     };
-    links().lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_string(), link);
-    Ok(hello)
+    match hello { Some(hello) => Ok(hello), None => ask(&link, "hello", json!({}), HELLO) }
+}
+
+/// Starts SpaleStudio there, when that computer allows it, and links to it once it is ready. Only once when a page
+/// and its chats ask together: the one that waited finds the link the other made.
+fn started(computer: &Value, name: &str) -> Result<(Arc<Link>, Option<Value>), String> {
+    let starting = gate(&format!("{name}\u{0}start"));
+    let _one = starting.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(link) = live(name) { return Ok((link, None)); }
+    if !crate::terminal_host::auto_start_in(crate::sshremote::read_small_text(computer, SETTINGS_THERE).ok().as_deref()) {
+        return Err(format!("SpaleStudio is not open on {name}, and starting it from your other computers is turned off there. Open it on {name}, or turn it back on in Settings > SSH > This computer there."));
+    }
+    crate::sshremote::run_there(computer, r#"schtasks /run /tn "\SpaleStudio\Open SpaleStudio""#)
+        .map_err(|_| format!("SpaleStudio is not open on {name}, and it could not be started from here. Open it there, or allow it in Settings > SSH on {name}."))?;
+    let until = Instant::now() + Duration::from_secs(90);
+    loop {
+        std::thread::sleep(Duration::from_secs(3));
+        if let Ok(found) = linked(computer, name) { return Ok(found); }
+        if Instant::now() > until { return Err(format!("SpaleStudio started on {name} but did not get ready.")); }
+    }
 }
 
 pub fn call(name: &str, method: &str, params: Value) -> Result<Value, String> {
     let link = links().lock().unwrap_or_else(|e| e.into_inner()).get(name).cloned()
         .ok_or_else(|| format!("Not connected to {name}."))?;
-    ask(&link, method, params, Duration::from_secs(60))
+    let answer = ask(&link, method, params.clone(), Duration::from_secs(60));
+    if matches!(&answer, Err(why) if why == LATE) { stuck(name, &link); }
+    let answer = answer?;
+    keep(name, method, &params, &answer);
+    Ok(answer)
 }
 
 #[cfg(test)]
@@ -296,47 +356,55 @@ mod tests {
         assert_eq!(with_grant("GET /json HTTP/1.1\r\n\r\n", "ours"), None, "only the browser endpoint");
     }
 
-    #[test]
-    fn one_question_is_answered_past_whatever_else_comes() {
+    /// A SpaleStudio there that reads the greeting and `asked` questions, then sends `reply` and stays or hangs up.
+    fn there(reply: &'static str, asked: usize, stays: bool) -> (u16, std::thread::JoinHandle<Vec<String>>) {
         let host = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = host.local_addr().unwrap().port();
-        let there = std::thread::spawn(move || {
-            let mut asked = Vec::new();
-            for reply in [r#"{"id":1,"result":{"computer":"DESK"}}"#, r#"{"id":1,"error":"Only SpaleStudio's own window makes that call."}"#, ""] {
-                let (mut socket, _) = host.accept().unwrap();
-                let mut lines = BufReader::new(socket.try_clone().unwrap()).lines();
-                asked.push([lines.next().unwrap().unwrap(), lines.next().unwrap().unwrap()]);
-                socket.write_all(format!("{{\"browser\":{{\"conn\":4,\"open\":true}}}}\n{{\"event\":{{\"kind\":\"session\"}}}}\n{reply}\n").as_bytes()).unwrap();
-                if reply.is_empty() { std::thread::sleep(Duration::from_millis(600)); }
-            }
-            asked
-        });
-        let ask = |wait: u64| {
-            let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-            answers(stream.try_clone().unwrap(), stream, "secret", &["bridge.ownBrowsers"], Duration::from_millis(wait)).and_then(|mut told| told.remove(0))
-        };
-        assert_eq!(ask(5000), Ok(json!({ "computer": "DESK" })));
-        assert_eq!(ask(5000), Err("Only SpaleStudio's own window makes that call.".into()));
-        assert_eq!(ask(250), Err("That computer's SpaleStudio did not answer in time.".into()));
-        let asked = there.join().unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&asked[0][0]).unwrap(), json!({ "token": "secret", "mode": "control" }));
-        assert_eq!(serde_json::from_str::<Value>(&asked[0][1]).unwrap(), json!({ "id": 1, "method": "bridge.ownBrowsers", "params": {} }));
+        (port, std::thread::spawn(move || {
+            let (mut socket, _) = host.accept().unwrap();
+            let lines: Vec<String> = BufReader::new(socket.try_clone().unwrap()).lines().take(asked + 1).map(Result::unwrap).collect();
+            socket.write_all(reply.as_bytes()).unwrap();
+            if stays { std::thread::sleep(Duration::from_millis(800)); }
+            lines
+        }))
     }
 
     #[test]
-    fn several_questions_go_in_one_visit_and_each_has_its_own_answer() {
-        let host = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = host.local_addr().unwrap().port();
-        let there = std::thread::spawn(move || {
-            let (mut socket, _) = host.accept().unwrap();
-            let lines: Vec<String> = BufReader::new(socket.try_clone().unwrap()).lines().take(4).map(Result::unwrap).collect();
-            socket.write_all(b"{\"id\":3,\"result\":3}\n{\"id\":9,\"result\":0}\n{\"id\":1,\"result\":1}\n").unwrap();
-            lines
-        });
-        let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        let told = answers(stream.try_clone().unwrap(), stream, "secret", &["a", "b", "c"], Duration::from_secs(5)).unwrap();
-        assert_eq!(told, vec![Ok(json!(1)), Err(ENDED.to_string()), Ok(json!(3))]);
-        assert_eq!(there.join().unwrap().len(), 4);
+    fn questions_go_together_and_each_has_its_own_answer_past_whatever_else_comes() {
+        let (port, seen) = there(concat!(
+            "{\"browser\":{\"conn\":4,\"open\":true}}\n{\"event\":{\"kind\":\"session\"}}\n",
+            "{\"id\":3,\"result\":3}\n{\"id\":9,\"result\":0}\n{\"id\":2,\"error\":\"Only SpaleStudio's own window makes that call.\"}\n{\"id\":1,\"result\":{\"computer\":\"DESK\"}}\n",
+        ), 3, true);
+        let link = link_at(port, "secret", &json!({}), "desk-test").unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        let asked: Vec<_> = ["app.info", "a", "b"].iter().map(|method| put(&link, method, json!({})).unwrap()).collect();
+        let told: Answers = asked.into_iter().map(|(id, answer)| take(&link, id, &answer, until)).collect();
+        assert_eq!(told, vec![Ok(json!({ "computer": "DESK" })), Err("Only SpaleStudio's own window makes that call.".into()), Ok(json!(3))]);
+        assert_eq!(ask(&link, "late", json!({}), Duration::from_millis(250)), Err("That computer's SpaleStudio did not answer in time.".into()));
+        let lines = seen.join().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&lines[0]).unwrap(), json!({ "token": "secret", "mode": "control" }));
+        assert_eq!(serde_json::from_str::<Value>(&lines[1]).unwrap(), json!({ "id": 1, "method": "app.info", "params": {} }));
+    }
+
+    #[test]
+    fn when_the_link_ends_every_question_hears_so_and_it_is_not_used_again() {
+        let (port, seen) = there("", 1, false);
+        let link = link_at(port, "secret", &json!({}), "gone-test").unwrap();
+        let (id, answer) = put(&link, "sessions.list", json!({})).unwrap();
+        assert_eq!(take(&link, id, &answer, Instant::now() + Duration::from_secs(5)), Err(ENDED.into()));
+        seen.join().unwrap();
+        for _ in 0..50 { if !link.alive.load(Ordering::SeqCst) { break; } std::thread::sleep(Duration::from_millis(20)); }
+        assert!(put(&link, "hello", json!({})).is_err(), "a link that ended is opened again, not asked");
+    }
+
+    #[test]
+    fn only_what_only_reads_is_kept_to_show_at_once() {
+        keep("keep-test", "sessions.list", &json!({}), &json!({ "sessions": [1] }));
+        keep("keep-test", "session.transcript", &json!({}), &json!({ "items": [] }));
+        keep("keep-test", "chats.list", &json!({ "after": "x" }), &json!({ "chats": [] }));
+        keep("keep-test", "sessions.list", &json!({}), &json!({ "sessions": [2] }));
+        assert_eq!(last_seen("keep-test"), json!({ "sessions.list": { "sessions": [2] } }));
+        assert_eq!(last_seen("nobody-test"), json!({}));
     }
 
     #[test]

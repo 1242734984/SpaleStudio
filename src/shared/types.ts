@@ -1642,6 +1642,8 @@ export interface IpcApi extends WorkflowAuthorityBridge {
   remoteConnect?: (computer: SshReach, name: string) => Promise<{ name: string | null; at: number }>;
   remoteCall?: (name: string, method: string, params: Record<string, unknown>) => Promise<any>;
   remoteDisconnect?: (name: string) => Promise<boolean>;
+  /** What that computer last answered to the questions that only read (`sessions.list`, `workspaces.list`, `overview`, `chats.list`, `app.info`), by question. */
+  remoteSeen?: (name: string) => Promise<Record<string, any>>;
   sshForward?: (computer: SshReach, name: string, remotePort: number) => Promise<{ localPort: number }>;
   sshForwardStop?: (localPort: number) => Promise<boolean>;
   sshForwardList?: () => Promise<Array<{ localPort: number; remotePort: number; computer: string }>>;

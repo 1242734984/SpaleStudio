@@ -230,12 +230,19 @@ mod tests {
     /// With SPALE_LIVE_COMPUTERS and the person's own settings: how many computers answered, never what they said.
     #[test]
     fn the_computers_there_are_now() {
+        let first = Instant::now();
         let seen = look(true);
+        let took = first.elapsed();
         let rows = seen["computers"].as_array().unwrap();
         if std::env::var_os("SPALE_LIVE_COMPUTERS").is_none() { assert!(rows.is_empty()); return; }
         for row in rows {
             println!("{}{}: {} SpaleSpace(s), {} chat(s)", row["state"].as_str().unwrap(), if row["known"].is_null() { "" } else { ", not saved" },
                 row["spaces"].as_array().unwrap().len(), row["chats"].as_array().unwrap().len());
         }
+        // The link the first look opened stays: the next one goes over it, without signing in there again.
+        let next = Instant::now();
+        let again = look(false);
+        println!("first look {:.1} s, the next {:.1} s", took.as_secs_f32(), next.elapsed().as_secs_f32());
+        let _ = again;
     }
 }

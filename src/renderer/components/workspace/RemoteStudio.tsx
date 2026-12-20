@@ -59,25 +59,35 @@ const VIEWS: Array<{ id: string; label: string; icon: React.ReactNode; pick: Rem
 
 const READ_AGAIN_MS = 300;
 
-/** The chats of that computer, in SpaleChat itself. */
-const ChatsThere: React.FC<{ computer: SshComputer; ready: boolean; pick: RemotePick }> = ({ computer, ready, pick }) => {
+/** The chats of that computer, in SpaleChat itself. It reaches that computer on its own, so it is shown at once. */
+const ChatsThere: React.FC<{ computer: SshComputer; pick: RemotePick }> = ({ computer, pick }) => {
   const host = remoteChatHost(computer);
-  useEffect(() => (ready ? host.use() : undefined), [host, ready]);
+  useEffect(() => host.use(), [host]);
   const id = pick.kind === 'chat' ? pick.id : undefined;
   const fresh = pick.kind === 'new';
   useEffect(() => {
-    if (fresh) { if (ready) void host.startNew(); }
+    if (fresh) void host.startNew();
     else if (id && host.store.getState().selectedId !== id) host.store.getState().select(id);
-  }, [host, ready, fresh, id]);
+  }, [host, fresh, id]);
   return <div className="rst-chat"><SpaleChatPanel host={host} /></div>;
 };
+
+/** Open once the link to that computer is there; what is asked before then waits for it instead of failing. */
+interface Linked { wait: Promise<void>; open: () => void; fail: (why: unknown) => void; settled: boolean }
+function linking(): Linked {
+  const gate = { settled: false } as Linked;
+  gate.wait = new Promise<void>((open, fail) => {
+    gate.open = () => { gate.settled = true; open(); };
+    gate.fail = (why) => { gate.settled = true; fail(why); };
+  });
+  gate.wait.catch(() => undefined);
+  return gate;
+}
 
 const RemoteStudioPage: React.FC<{ computer: SshComputer; floating: boolean }> = ({ computer, floating }) => {
   const { space, pick, go, close, everySpace } = useRemoteStudio();
   const told = useOtherSpaces((s) => s.computers.find((one) => one.id === computer.id));
   const [phase, setPhase] = useState<'connecting' | 'ready' | 'failed'>('connecting');
-  /** It answered since the page was opened: what it showed stays when the connection ends. */
-  const [reached, setReached] = useState(false);
   const [error, setError] = useState('');
   const [tries, setTries] = useState(0);
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -86,9 +96,25 @@ const RemoteStudioPage: React.FC<{ computer: SshComputer; floating: boolean }> =
   const [detail, setDetail] = useState<Detail | null>(null);
   const [editing, setEditing] = useState(false);
   const [big, setBig] = useState(false);
-  const call: Call = useCallback((method, params = {}) => {
+  const linked = useRef<Linked | null>(null);
+  linked.current ??= linking();
+  const call: Call = useCallback(async (method, params = {}) => {
     if (!window.spalestudio.remoteCall) throw new Error('This build cannot reach another SpaleStudio yet.');
+    await linked.current?.wait;
     return window.spalestudio.remoteCall(computer.name, method, params);
+  }, [computer.name]);
+
+  // What that computer last said, to the sidebar or to this page before, is shown at once; it is read again behind it.
+  useEffect(() => {
+    let live = true;
+    void Promise.resolve(window.spalestudio.remoteSeen?.(computer.name)).then((seen) => {
+      if (!live || !seen) return;
+      const there = seen['sessions.list']?.sessions;
+      const open = seen['workspaces.list']?.workspaces;
+      if (Array.isArray(there) && Array.isArray(open)) { setSessions((now) => now ?? there); setSpaces((now) => now ?? open); }
+      if (Array.isArray(seen.overview?.swarms)) setOverview((now) => now ?? seen.overview);
+    }).catch(() => undefined);
+    return () => { live = false; };
   }, [computer.name]);
 
   const readTerminals = useCallback(async () => {
@@ -112,16 +138,20 @@ const RemoteStudioPage: React.FC<{ computer: SshComputer; floating: boolean }> =
 
   useEffect(() => {
     let live = true;
+    if (!linked.current || linked.current.settled) linked.current = linking();
+    const gate = linked.current;
     setPhase('connecting'); setError('');
     void (async () => {
       try {
         if (!window.spalestudio.remoteConnect) throw new Error('This build cannot reach another SpaleStudio yet.');
         await window.spalestudio.remoteConnect(reachOf(computer), computer.name);
+        gate.open();
         if (!live) return;
-        setPhase('ready'); setReached(true);
+        // A link that was given up on the way, for the one that answered now, said it ended: it did not.
+        setPhase('ready'); setError('');
         void call('sessions.watch').catch(() => undefined);
         await Promise.all([readTerminals(), readOverview()]);
-      } catch (failure) { if (live) { setPhase('failed'); setError(reason(failure)); } }
+      } catch (failure) { gate.fail(failure); if (live) { setPhase('failed'); setError(reason(failure)); } }
     })();
     return () => { live = false; void Promise.resolve().then(() => call('sessions.unwatch')).catch(() => undefined); };
   }, [computer, tries]);
@@ -173,10 +203,12 @@ const RemoteStudioPage: React.FC<{ computer: SshComputer; floating: boolean }> =
     try { await call('session.close', { sessionId: session.id }); await readTerminals(); void lookForOtherSpaces(true); } catch (failure) { setError(reason(failure)); }
   };
   const makeSpace = () => { close(); newSpaceOn(computer.id); };
+  /** Its chats are SpaleChat itself, so they have no head of their own: the sidebar and Escape lead away. */
+  const chatting = pick.kind === 'chat' || (pick.kind === 'new' && pick.what === 'chat');
 
   return (
     <div className={`rst${floating ? ' is-floating' : ''}${big && pick.kind === 'desk' && pick.what === 'screen' ? ' is-big' : ''}`} role="region" aria-label={`SpaleStudio on ${computer.name}`}>
-      <header className="rst-hd">
+      {!chatting && <header className="rst-hd">
         <ComputerMark state={phase === 'ready' ? 'on' : phase === 'connecting' ? 'asking' : 'off'} />
         <div className="rst-title">
           {space && pick.kind === 'terminals' ? (
@@ -203,7 +235,7 @@ const RemoteStudioPage: React.FC<{ computer: SshComputer; floating: boolean }> =
           <button type="button" className="rst-icon" onClick={() => { void readTerminals(); void readOverview(); void readDetail(); }} disabled={phase !== 'ready'} title="Read again" aria-label="Read again"><RefreshCw size={14} /></button>
           <button type="button" className="rst-icon" onClick={close} title="Back to this computer" aria-label="Close"><X size={15} /></button>
         </div>
-      </header>
+      </header>}
       {error && <p className="rst-error" role="alert"><span>{error}</span>{phase === 'failed' && <button type="button" className="rst-btn" onClick={() => setTries((n) => n + 1)}>Try again</button>}</p>}
       <div className="rst-body">
         {pick.kind === 'terminals' && (
@@ -219,9 +251,7 @@ const RemoteStudioPage: React.FC<{ computer: SshComputer; floating: boolean }> =
             </div>
           ) : <RemoteGrid computer={computer.name} sessions={shown} focusedId={focusedId} call={call} onFocus={(id) => { if (id !== focusedId || pick.kind !== 'terminals' || pick.id !== id) go({ kind: 'terminals', id }); }} onClose={(one) => void closeTerminal(one)} />
         )}
-        {(pick.kind === 'chat' || (pick.kind === 'new' && pick.what === 'chat')) && (reached
-          ? <ChatsThere computer={computer} ready={phase === 'ready'} pick={pick} />
-          : phase !== 'failed' && <div className="rst-wait"><RefreshCw size={16} className="rst-spin" /><span>Reaching {computer.name}…</span></div>)}
+        {chatting && <ChatsThere computer={computer} pick={pick} />}
         {(pick.kind === 'swarm' || (pick.kind === 'new' && pick.what === 'swarm')) && (
             <div className="rst-two">
               <nav className="rst-side" aria-label={`Swarms on ${computer.name}`}>
@@ -248,7 +278,7 @@ const RemoteStudioPage: React.FC<{ computer: SshComputer; floating: boolean }> =
               </section>
             </div>
         )}
-        {pick.kind === 'desk' && phase === 'ready' && (
+        {pick.kind === 'desk' && phase !== 'failed' && (
           <section className="rst-main">
             {pick.what === 'programs' ? <RemotePrograms computer={computer.name} call={call} /> : <RemoteScreen computer={computer.name} host={computer.host} call={call} big={big} onBig={setBig} />}
           </section>

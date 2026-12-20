@@ -151,20 +151,19 @@ pub fn forward(computer: &Value, name: &str, remote_port: u16) -> Result<Value, 
     Ok(json!({ "localPort": local }))
 }
 
-/// An ssh whose own input and output are a connection to `port` on that computer. It opens no port here, and ends
-/// when the program that holds it does.
-pub(crate) fn through(computer: &Value, port: u16) -> Result<Child, String> {
-    let destination = Destination::from(computer)?;
-    let mut command = destination.command("ssh", "-p")?;
-    command.arg("-W").arg(format!("127.0.0.1:{port}")).arg(destination.target()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    #[cfg(windows)]
-    { use std::os::windows::process::CommandExt; command.creation_flags(0x0800_0000); }
-    command.spawn().map_err(|_| "ssh is not on this computer. Add the OpenSSH Client in Windows optional features.".to_string())
-}
-
 pub fn forward_stop(local: u16) -> Value {
     if let Some(mut f) = forwards().lock().unwrap_or_else(|e| e.into_inner()).remove(&local) { let _ = f.child.kill(); let _ = f.child.wait(); }
     json!(true)
+}
+
+/// Ends the forwards named `name` that go to another port than `keep` there.
+pub(crate) fn forward_stop_others(name: &str, keep: u16) {
+    let gone: Vec<Forward> = {
+        let mut open = forwards().lock().unwrap_or_else(|e| e.into_inner());
+        let old: Vec<u16> = open.iter().filter(|(_, f)| f.computer == name && f.remote_port != keep).map(|(local, _)| *local).collect();
+        old.iter().filter_map(|local| open.remove(local)).collect()
+    };
+    for mut f in gone { let _ = f.child.kill(); let _ = f.child.wait(); }
 }
 
 pub fn forward_list() -> Value {

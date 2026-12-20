@@ -2325,6 +2325,7 @@ fn bridge_sync(
         "remoteConnect" => remote_link::connect(A(0), S(1))?,
         "remoteCall" => remote_link::call(S(0), S(1), A(2).clone())?,
         "remoteDisconnect" => remote_link::disconnect(S(0)),
+        "remoteSeen" => remote_link::last_seen(S(0)),
         "terminalHostStatus" => terminal_host::status(),
         "terminalHostPrepare" => terminal_host::prepare(args.get(0).and_then(|v| v.as_bool()).unwrap_or(false))?,
         "terminalHostAutoStart" => terminal_host::set_auto_start(args.get(0).and_then(|v| v.as_bool()).unwrap_or(true))?,
