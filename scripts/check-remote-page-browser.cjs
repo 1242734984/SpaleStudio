@@ -36,7 +36,7 @@ const {useOtherSpaces}=await import('/lib/other-spaces.ts');
 useOtherSpaces.setState({asked:true,computers:[{id:'harbour',name:'Harbour',state:'on',version:'1.8.96',spaces:[],chats:[]}]});
 const {RemoteStudio,useRemoteStudio}=await import('/components/workspace/RemoteStudio.tsx');
 const {useDestinationStore}=await import('/stores/destination-store.ts');
-f.destination=useDestinationStore;f.page=useRemoteStudio;f.did=m=>f.calls.filter(c=>c[0]===m).map(c=>c[1]);f.others=useOtherSpaces;f.harbour=harbour;
+f.XTerm=(await import('@xterm/xterm')).Terminal;f.destination=useDestinationStore;f.page=useRemoteStudio;f.did=m=>f.calls.filter(c=>c[0]===m).map(c=>c[1]);f.others=useOtherSpaces;f.harbour=harbour;
 const root=createRoot(document.getElementById('root'));
 root.render(React.createElement('div',{className:'app-main',style:{position:'relative',width:1180,height:760,background:'var(--bg-primary)'}},React.createElement(RemoteStudio)));
 f.ready=true;`;
@@ -132,4 +132,24 @@ void inBrowser({ name: 'remote-page', port: 5292, module: module_, viewport: [12
   await evaluate(`__fixture.destination.getState().show('dashboard');true`);
   await settle(`!document.querySelector('.rst')`);
   await check('Going to another page here leaves it', `__fixture.page.getState().computer===null`);
+  // A browser keeps 16 WebGL contexts and drops the oldest past that: a terminal of this computer then drew nothing for
+  // 3 s, the wait xterm gives a lost context, so it could not be scrolled after coming back from the page.
+  await evaluate(String.raw`(async()=>{const f=__fixture;const Terminal=f.XTerm;const {attachTerminalWebgl}=await import('/lib/terminal-webgl.ts');
+    const el=document.createElement('div');el.style.cssText='position:fixed;left:0;bottom:0;width:640px;height:180px;z-index:0';document.body.appendChild(el);
+    const t=new Terminal({fontSize:13,scrollback:1000});t.open(el);f.lostHere=[];
+    f.here={t,el,webgl:attachTerminalWebgl(t,()=>f.lostHere.push(performance.now()))};
+    f.here.gl=[...el.querySelectorAll('.xterm-screen > canvas')].find(c=>!c.className.includes('-layer')).getContext('webgl2');
+    await new Promise(r=>t.write(Array.from({length:80},(_,i)=>'Here row '+i+'\r\n').join(''),r));return true;})()`);
+  for (let visit = 0; visit < 6; visit++) {
+    await evaluate(`(()=>{const f=__fixture;f.sessions=[['h1','Rey'],['h2','Pip'],['h3','Shell']].map(([id,name])=>({id,name,cliId:null,kind:'terminal',state:'idle',cwd:'C:\\\\work',workspaceId:'s1'}));f.spaces=[{id:'s1',name:'Harbour notes',sessionIds:['h1','h2','h3']}];f.page.getState().open(f.harbour,{id:'s1',name:'Harbour notes',terminals:['h1','h2','h3']});return true})()`);
+    await settle(`document.querySelectorAll('.rst-tile .xterm-screen > canvas:not([class*="-layer"])').length===3`);
+    await evaluate(`__fixture.page.getState().close();true`);
+    await settle(`!document.querySelector('.rst')`);
+  }
+  await check('A terminal of this computer keeps its WebGL context however often the page is opened and closed', `(!__fixture.here.gl.isContextLost()&&__fixture.lostHere.length===0)||JSON.stringify([__fixture.here.gl.isContextLost(),__fixture.lostHere])`);
+  await evaluate(`(()=>{const f=__fixture;f.lossAt=performance.now();f.here.gl.getExtension('WEBGL_lose_context').loseContext();return true})()`);
+  await settle(`__fixture.lostHere.length===1`, 2500);
+  await check('A context the browser drops anyway is given up at once, not after xterm waits 3 s for it', `(__fixture.lostHere.length===1&&__fixture.lostHere[0]-__fixture.lossAt<1000)||JSON.stringify([__fixture.lostHere,__fixture.lossAt])`);
+  await evaluate(String.raw`new Promise(r=>__fixture.here.t.write('Drawn without WebGL\r\n',()=>{__fixture.here.t.scrollLines(-3);requestAnimationFrame(()=>requestAnimationFrame(()=>r(true)));}))`);
+  await check('It is drawn and scrolled the plain way then', `(()=>{const rows=__fixture.here.el.querySelector('.xterm-rows');return (!!rows&&rows.textContent.includes('Here row')&&__fixture.here.t.buffer.active.viewportY<__fixture.here.t.buffer.active.baseY)||String(rows?.textContent.slice(0,80))})()`);
 } });

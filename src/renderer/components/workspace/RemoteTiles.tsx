@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Maximize2, Minimize2, X } from 'lucide-react';
 import { Terminal } from '@xterm/xterm';
-import { WebglAddon } from '@xterm/addon-webgl';
 import { useSettingsStore } from '../../stores/settings-store';
 import { useThemeStore } from '../../stores/theme-store';
 import { gridShape } from '../../stores/dock-store';
@@ -9,6 +8,7 @@ import { terminalPresentation } from '../terminal/terminal-palette';
 import { OpenMark, openMarkKind } from '../layout/open-marks';
 import { PTY_HOST } from '../../lib/pty-host';
 import { holdUnmeasuredScroll } from '../../lib/terminal-io';
+import { attachTerminalWebgl, type TerminalWebgl } from '../../lib/terminal-webgl';
 
 export type Call = (method: string, params?: Record<string, unknown>) => Promise<any>;
 export const reason = (failure: unknown) => String((failure as Error)?.message ?? failure).replace(/^Error:\s*/, '');
@@ -55,8 +55,8 @@ const LiveTerminal: React.FC<{ computer: string; sessionId: string; cliId: strin
     termRef.current = term;
     term.open(el);
     const releaseHold = holdUnmeasuredScroll(term, el);
-    let webgl: WebglAddon | null = null;
-    if (fast) { try { webgl = new WebglAddon(); term.loadAddon(webgl); webgl.onContextLoss(() => { webgl?.dispose(); webgl = null; }); } catch { webgl = null; } }
+    let webgl: TerminalWebgl | null = null;
+    if (fast) { try { webgl = attachTerminalWebgl(term, () => { webgl = null; }); } catch { webgl = null; } }
     const quiet = () => true;
     const parser = [
       term.parser.registerCsiHandler({ final: 'n' }, quiet),

@@ -32,7 +32,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { createTerminalLinkHandler } from '../../lib/browser/terminal-links';
 import { openWorkspaceBrowser } from '../../lib/browser/workspace-browser';
 import { SerializeAddon } from '@xterm/addon-serialize';
-import { WebglAddon } from '@xterm/addon-webgl';
+import { attachTerminalWebgl, type TerminalWebgl } from '../../lib/terminal-webgl';
 import { TerminalHeader } from './TerminalHeader';
 import { awaitingPermissionMenu } from '../../lib/agent-gate';
 import { parseNativeChoiceScreen, isNativeChoiceInput } from '../../lib/native-choice';
@@ -591,18 +591,15 @@ const TerminalPanelContent: React.FC<TerminalPanelProps> = ({
       }
     });
 
-    let webglAddon: WebglAddon | null = null;
+    let webglAddon: TerminalWebgl | null = null;
     const restoreGraphics = () => {
     if (webglAddon || !presented.current || webglPaintsNothing) return;
     try {
-      const addon = new WebglAddon();
-      addon.onContextLoss(() => {
+      const addon: TerminalWebgl = attachTerminalWebgl(term, () => {
         if (webglAddon === addon) webglAddon = null;
         terminalFault('context-lost');
-        addon.dispose();
         try { term.refresh(0, term.rows - 1); } catch { }
       });
-      term.loadAddon(addon);
       webglAddon = addon;
       let emptyReads = 0;
       const verify = term.onRender(() => {

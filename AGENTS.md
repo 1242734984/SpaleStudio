@@ -188,6 +188,15 @@ a scroll then leaves the view stuck: output arrives and is not drawn, and the wh
 goes through `holdUnmeasuredScroll` (`lib/terminal-io.ts`), which keeps such a scroll until there is a size.
 `scripts/check-frozen-view-browser.cjs` holds this.
 
+## A terminal gives its WebGL context back when it closes
+
+A page keeps 16 WebGL contexts and drops the oldest past that, and xterm's WebGL addon does not give its context back when
+it is disposed. So every page of another computer opened and closed took contexts away from the terminals here, and a
+terminal whose context was dropped drew nothing for 3 s while xterm waited for it: it looked frozen and could not be
+scrolled. Every WebGL addon goes through `attachTerminalWebgl` (`lib/terminal-webgl.ts`), which gives the context back
+when the addon is let go, and turns a terminal to the plain way of drawing as soon as the browser drops its context.
+`scripts/check-remote-page-browser.cjs` holds this.
+
 Hooks are an add-on and may be off, so the conversation is not learned from them alone. For the process the app
 sees as a terminal's agent (`terminal_runtime`), the agent's own files say which conversation it holds: Claude
 Code's list of running sessions (`src-tauri/src/claude_sessions.rs`), and for a typed Codex its session files,
