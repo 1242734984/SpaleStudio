@@ -2,6 +2,7 @@ pub mod antigravity;
 pub mod claude;
 pub mod cline;
 pub mod codex;
+pub mod custom;
 pub(crate) mod images;
 pub mod kimi;
 pub mod opencode;
@@ -405,13 +406,18 @@ fn boxed_antigravity(exe: PathBuf) -> Box<dyn ChatProvider> {
     Box::new(antigravity::new(exe))
 }
 
-static PROVIDERS: [ProviderEntry; 6] = [
+fn boxed_custom(exe: PathBuf) -> Box<dyn ChatProvider> {
+    Box::new(custom::new(exe))
+}
+
+static PROVIDERS: [ProviderEntry; 7] = [
     ProviderEntry { id: "claude", bin: "claude", label: "Claude", new: boxed_claude },
     ProviderEntry { id: "codex", bin: "codex", label: "Codex", new: boxed_codex },
     ProviderEntry { id: "opencode", bin: "opencode", label: "OpenCode", new: boxed_opencode },
     ProviderEntry { id: "cline", bin: "cline", label: "Cline", new: boxed_cline },
     ProviderEntry { id: "kimi", bin: "kimi", label: "Kimi", new: boxed_kimi },
     ProviderEntry { id: "antigravity", bin: "agy", label: "Antigravity", new: boxed_antigravity },
+    ProviderEntry { id: custom::PROVIDER, bin: "", label: "Custom API", new: boxed_custom },
 ];
 
 pub fn providers() -> &'static [ProviderEntry] {
@@ -498,7 +504,7 @@ mod tests {
 
     #[test]
     fn every_registered_adapter_constructs_and_answers_capabilities() {
-        assert_eq!(providers().len(), 6);
+        assert_eq!(providers().len(), 7);
         for entry in providers() {
             let provider = (entry.new)(PathBuf::from("C:/nowhere/cli.exe"));
             let caps = provider.capabilities();

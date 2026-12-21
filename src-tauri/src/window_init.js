@@ -134,7 +134,7 @@
   const ASYNC = new Set([
     'cliPrepareLaunch',
     'appUpdateCheck',
-    'claudeCodeDetect', 'claudeSessionsList', 'claudeLastMode',
+    'claudeCodeDetect', 'claudeSessionsList', 'claudeLastMode', 'customApi',
     'agentUsageBatch',
     'toolchainDetectAll', 'toolchainDetectOne',
     'aiListModels', 'assistChat', 'summarizeTerminalContext', 'aiCompleteCode', 'nameConversation',

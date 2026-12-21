@@ -424,6 +424,15 @@ walk by parent id is not proof, because a process id is used again and a strange
 looks like a child; a real child is never older than its parent (the tree probe in `term.rs` checks this link by
 link). The same holds for files and registry values: a test works in a scratch folder, never in the person's own.
 
+## The Custom API agent keeps to its chat's folder
+
+SpaleChat's agent `custom` (`src-tauri/src/chat_providers/custom/`) runs no CLI: it talks to any OpenAI-compatible API
+set up in Settings > Agents & AI > Custom APIs and runs its own tools. Every tool call goes through `tools::decide`
+first: outside the chat's folder it asks unless the mode is Full access, Read only and plan refuse every write, and a
+command asks unless the mode is Full access. A path is in the folder only by its real place (`Workspace::contains`), so a
+link out of the folder counts as outside. The API keys are the secrets `customApiKey:<id>`: never in the settings file,
+never offered to agents, and `bridge.customApi` stays the window's alone.
+
 ## A secret typed in a terminal is not a command
 
 A line typed where the terminal does not show typing (ssh's and sudo's password, a key's passphrase, a one-time

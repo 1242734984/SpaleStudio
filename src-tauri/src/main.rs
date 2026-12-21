@@ -1390,6 +1390,14 @@ fn bridge_sync(
         "terminalArchiveRead" => terminal_archive::read(S(0), N(1).max(0) as u64, N(2).clamp(1024, 256 * 1024) as usize)?,
         "agentSessionHistory" => session_history::handle(S(0), A(1)),
         "chatThreads" => chat_runtime::handle(S(0), A(1)),
+        "customApi" => {
+            let ev = events.clone();
+            let (op, input, id) = (S(0).to_string(), A(1).clone(), S(2).to_string());
+            std::thread::spawn(move || {
+                ev.emit("call:done", serde_json::json!({ "id": id, "result": chat_providers::custom::handle(&op, &input) }));
+            });
+            serde_json::Value::Null
+        }
         "cliAccounts" => accounts::handle(S(0), A(1)),
         "usageLimits" => usagelimits::handle(A(0)),
         "providerHistoryList" => provider_history::list(A(0))?,

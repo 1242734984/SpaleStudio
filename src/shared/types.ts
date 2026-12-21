@@ -635,8 +635,26 @@ export interface ChatSettings {
   folder: string;
 }
 
+export interface CustomApiModel {
+  id: string;
+  label?: string;
+  context?: number;
+  maxOutput?: number;
+}
+
+export interface CustomApi {
+  id: string;
+  name: string;
+  protocol: 'openai-chat';
+  baseUrl: string;
+  models: CustomApiModel[];
+}
+
+export type CustomApiOp = 'models' | 'test' | 'keyStatus' | 'setKey' | 'deleteKey';
+
 export interface AppSettings {
   theme: ThemeMode;
+  customApis?: CustomApi[];
   language?: string;
   browserTarget?: 'app' | 'system';
   /** Claude Code's browser extension goes to the browser on this computer, not to one on another of the person's. On unless turned off. */
@@ -2279,6 +2297,7 @@ export interface IpcApi extends WorkflowAuthorityBridge {
   cliDefaults?: (cliId: string, cwd: string, scope?: string, profile?: string) => Promise<CliDefaults>;
   onCliSlashCommands?: (cb: (answer: CliSlashCommandsAnswer) => void) => () => void;
   chatThreads: (op: ChatOp, input: Record<string, unknown>) => Promise<Record<string, unknown> & { ok?: boolean; error?: string }>;
+  customApi: (op: CustomApiOp, input: Record<string, unknown>) => Promise<Record<string, unknown> & { ok?: boolean; error?: string }>;
   onChatEvent: (callback: (event: ChatEvent) => void) => () => void;
 
   agentLogList: () => Promise<AgentLogSessionMeta[]>;

@@ -54,6 +54,7 @@ import { FilePickerDialog } from '../common/FilePickerDialog';
 import { useExtensionsStore } from '../../stores/extensions-store';
 import { getAllExtensionManifests } from '../../extensions/registry';
 import { SpaleProvidersSection } from '../settings/SpaleProvidersSection';
+import { CustomApisSection } from '../settings/CustomApisSection';
 import { CodeAssistSection } from '../settings/CodeAssistSection';
 import { SwarmPermissionsSection } from '../settings/SwarmPermissionsSection';
 import { InAppShortcutsSection } from '../settings/InAppShortcutsSection';
@@ -1691,6 +1692,8 @@ export const SettingsModal: React.FC = () => {
         return (
           <div className="settings-section">
             <SpaleProvidersSection />
+
+            <CustomApisSection />
 
             <CodeAssistSection />
 

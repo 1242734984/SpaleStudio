@@ -188,7 +188,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({ threadId, onCreated, hero })
   const providerRows: ChipRow[] = providers.map(p => ({
     id: p.provider,
     title: p.label,
-    detail: chatCapable(p) ? (AGENT_CLI_BY_ID[p.provider]?.tag ?? undefined) : (p.reason || (p.installed ? 'No structured chat mode' : 'Not installed')),
+    detail: chatCapable(p) ? (AGENT_CLI_BY_ID[p.provider]?.tag ?? (p.provider === 'custom' ? 'Your own model API' : undefined)) : (p.reason || (p.installed ? 'No structured chat mode' : 'Not installed')),
     disabled: !chatCapable(p),
   }));
   const shortModelLabel = (label: string) => (label.startsWith(providerLabel + ' ') ? label.slice(providerLabel.length + 1) : label);

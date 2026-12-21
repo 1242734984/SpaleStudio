@@ -15,10 +15,11 @@ const PLUGIN_SLUG_MAX: usize = 40;
 const CLI_ACCOUNT_PREFIX: &str = "cliAccount:";
 pub const AGENT_KEY_PREFIX: &str = "agentKey:";
 const SSH_PASSWORD_PREFIX: &str = "sshPassword:";
+const CUSTOM_API_PREFIX: &str = crate::chat_providers::custom::KEY_PREFIX;
 
 fn known_plugin_key(name: &str) -> bool {
     let Some(slug) = name.strip_prefix(PLUGIN_PREFIX).or_else(|| name.strip_prefix(CLI_ACCOUNT_PREFIX)).or_else(|| name.strip_prefix(AGENT_KEY_PREFIX))
-        .or_else(|| name.strip_prefix(SSH_PASSWORD_PREFIX)) else { return false };
+        .or_else(|| name.strip_prefix(SSH_PASSWORD_PREFIX)).or_else(|| name.strip_prefix(CUSTOM_API_PREFIX)) else { return false };
     !slug.is_empty()
         && slug.len() <= PLUGIN_SLUG_MAX
         && slug.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
@@ -239,7 +240,7 @@ pub fn offerable() -> Vec<String> {
         .iter()
         .filter(|(_, value)| value.as_str().is_some_and(|v| !v.is_empty()))
         .filter_map(|(key, _)| key.strip_prefix("spaleSecure:"))
-        .filter(|name| known(name) && !name.starts_with(CLI_ACCOUNT_PREFIX) && !name.starts_with(SSH_PASSWORD_PREFIX))
+        .filter(|name| known(name) && !name.starts_with(CLI_ACCOUNT_PREFIX) && !name.starts_with(SSH_PASSWORD_PREFIX) && !name.starts_with(CUSTOM_API_PREFIX))
         .map(String::from)
         .collect();
     names.sort();

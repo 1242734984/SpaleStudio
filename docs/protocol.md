@@ -229,6 +229,18 @@ Left to the window on purpose:
 Updating SpaleStudio (`bridge.appUpdateState` and the others of that name) is such a call too: it ends the window it was
 asked in, so only the person at that window does it.
 
+`bridge.customApi` sets up the Custom API agent of SpaleChat and is the window's alone, because it holds the APIs' keys.
+It takes `[op, input]` and answers with `{ ok, error? }` and more fields:
+
+- `models` takes `{ baseUrl, id?, apiKey? }`: asks `baseUrl` + `/models` with the typed key or the stored one of `id`, and
+  answers with `models: string[]`.
+- `test` takes `{ id, model? }`: sends a short question to a saved API and answers with `reply` and `ms`.
+- `keyStatus`, `setKey` (`{ id, value }`) and `deleteKey` take `{ id }` and answer with `status`: `set`, `unset` or
+  `invalid`. The key is kept encrypted as the secret `customApiKey:<id>`, never shown again and never offered to agents.
+
+The APIs themselves are the setting `customApis`: `[{ id, name, protocol: "openai-chat", baseUrl, models: [{ id, label?,
+context?, maxOutput? }] }]`. Their models are the models of the chat provider `custom` (`<apiId>/<modelId>`).
+
 A call added to the native side is a `bridge.` method from that moment; it is open to a client outside the window
 only once it is on the list in `remote-bridge.ts`, and `scripts/check-remote-bridge.ts` refuses a name there that
 changes something, takes a path or touches a secret.

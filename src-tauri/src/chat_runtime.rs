@@ -73,6 +73,9 @@ fn prepared_launcher(result: Value) -> Result<PathBuf, String> {
 
 fn production_factory(provider: &str) -> Result<Box<dyn ChatProvider>, String> {
     let entry = providers::lookup(provider).ok_or_else(|| format!("Unknown chat provider: {provider}"))?;
+    if entry.bin.is_empty() {
+        return Ok((entry.new)(PathBuf::new()));
+    }
     let exe = if entry.bin == "codex" {
         prepared_launcher(crate::cli_update::prepare(entry.bin))?
     } else {
@@ -794,6 +797,9 @@ impl ChatRuntime {
     }
 
     fn caps_for(self: &Arc<Self>, entry: &providers::ProviderEntry) -> ChatProviderCapabilities {
+        if entry.bin.is_empty() {
+            return (entry.new)(PathBuf::new()).capabilities();
+        }
         let Some(exe) = crate::cli_update::locate_for_inspection(entry.bin) else {
             return Self::not_installed(entry);
         };
@@ -886,7 +892,7 @@ impl ChatRuntime {
 
     fn models(self: &Arc<Self>, provider: &str, force: bool) -> Result<ChatProviderCapabilities, String> {
         let entry = providers::lookup(provider).ok_or_else(|| format!("Unknown chat provider: {provider}"))?;
-        if force && crate::cli_update::locate_for_inspection(entry.bin).is_some() {
+        if force && !entry.bin.is_empty() && crate::cli_update::locate_for_inspection(entry.bin).is_some() {
             self.read_models_later(entry, true);
         }
         Ok(self.caps_for(entry))
