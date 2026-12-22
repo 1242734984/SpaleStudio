@@ -34,6 +34,8 @@ export interface SwarmHeaderProps {
   onShowBoard: () => void;
   onViewTerminals?: (view: SwarmAgentView) => void;
   terminalsOpen?: boolean;
+  /** Stands at the end of the row of views, in a window too short for a row of its own. */
+  viewsEnd?: React.ReactNode;
   launchableIds: string[];
   resumableCount: number;
   onLaunch: (ids: string[], resume: boolean) => void;
@@ -395,6 +397,7 @@ export const SwarmHeader: React.FC<SwarmHeaderProps> = (p) => {
             {scale.map((t) => <i key={t.id} className="ssv-scale-tick" data-goal={t.status} style={{ left: `calc(${t.at.toFixed(2)}% - 0.5px)` }} />)}
           </div>
         )}
+        {p.viewsEnd}
       </div>
 
       {!missionSaysTheOnlyGoal && goals.length > 0 && (

@@ -305,7 +305,7 @@ async function blockedReasons() {
     await client.evaluate("document.querySelector('.ssv-blocked-list button').click();true");
     await layoutFrames();
     check('the owner link selects that agent in the terminal view', await client.evaluate("!document.querySelector('.ssv-blocked-dialog') && !!document.querySelector('.ssv-terminals:not(.is-parked) .ssv-tile.is-selected')"));
-    await client.evaluate("document.querySelector('.ssv-terminals-banner button').click();__fixture.store.setState({sessions:[]});__fixture.setSwarm(__fixture.mk(5,{handoff:true}));true");
+    await client.evaluate("document.querySelector('[data-view=board]').click();__fixture.store.setState({sessions:[]});__fixture.setSwarm(__fixture.mk(5,{handoff:true}));true");
     await viewport(1600, 900);
     await layoutFrames();
     check('zero blocked tasks is plain text with no dead control', await client.evaluate("!document.querySelector('.ssv-blocked-count') && document.querySelector('.ssv-tasks').textContent.includes('0 blocked')"));
@@ -1078,6 +1078,73 @@ async function stageBehaviour() {
 
     check('nothing was launched, sent or stopped on the stage', (await ev('__fixture.controller.filter(k=>k!=="setViewActive").length')) === 0);
 }
+async function shortView() {
+    const ev = expression => client.evaluate(expression);
+    const rows = async (width, height) => {
+        await viewport(width, height);
+        await layoutFrames();
+        return ev(`(()=>{const q=s=>document.querySelector(s),b=e=>e&&e.getBoundingClientRect(),shell=b(q('.ssv-shell')),grid=b(q('.ssv-terminals-grid')),head=b(q('.ssv-header')),nav=b(q('.ssv-tile-jumps')),views=b(q('.ssv-views')),bar=q('.ssv-bar'),row=q('.ssv-views-row');
+          const inside=e=>{const r=b(e);return r.left>=-0.5&&r.right<=innerWidth+0.5&&r.bottom<=head.bottom+0.5};
+          return{short:q('.ssv-shell').hasAttribute('data-short'),above:Math.round(grid.top-shell.top),grid:Math.round(grid.height),narrow:shell.width<=640,banner:!!q('.ssv-terminals-banner'),names:document.querySelectorAll('.ssv-header .ssv-tile-jump').length,
+            mission:Math.round(b(q('.ssv-mission-text')).height),missionFont:getComputedStyle(q('.ssv-mission-text')).fontSize,nameFont:getComputedStyle(q('.ssv-tile-jump')).fontSize,
+            overflow:Math.max(bar.scrollWidth-bar.clientWidth,row.scrollWidth-row.clientWidth),overlap:nav.left<views.right-0.5&&nav.top<views.bottom-0.5&&nav.bottom>views.top+0.5,controls:[...document.querySelectorAll('.ssv-acts button,.ssv-view,.ssv-run button')].every(inside),
+            viewLines:new Set([...document.querySelectorAll('.ssv-view')].map(e=>Math.round(b(e).top))).size,namesCut:[...document.querySelectorAll('.ssv-tile-jump')].filter(e=>b(e).left<nav.left-0.5||b(e).right>nav.right+0.5).map(e=>e.title)}})()`);
+    };
+    await ev(`(()=>{const s=__fixture.mk(5);s.agents=s.agents.map((a,i)=>({...a,status:'running',sessionId:'s'+i}));s.name='coral';s.goals=s.goals.map(g=>({...g,title:'Work in the project folder. '+'The mission of a real swarm runs to several lines of text. '.repeat(8)}));
+      s.tasks=s.tasks.map((t,i)=>i<2?{...t,status:'blocked',blockedReason:'Waiting'}:t);__fixture.store.setState({sessions:s.agents.map(a=>({id:a.sessionId,isActive:true,pid:1}))});__fixture.setSwarm(s);return true})()`);
+    await viewport(1036, 761);
+    await layoutFrames();
+    await ev("document.querySelector('[aria-label=\"Terminals\"]').click();true");
+    await layoutFrames();
+    const tall = await rows(1036, 761);
+    check('a view with height to spare keeps its row over the terminals', !tall.short && tall.banner && tall.names === 0, tall);
+    await screenshot('short-1036x761-tall.png');
+    // 1036x591 is the swarm of a 1920x1080 screen at 150%, beside the sidebar.
+    for (const [w, h] of [[1036, 760], [1036, 591], [1126, 653], [1290, 741], [800, 600], [640, 600], [480, 600]]) {
+        const m = await rows(w, h);
+        results.measurements.push({ tag: `short ${w}x${h}`, ...m });
+        await screenshot(`short-${w}x${h}.png`);
+        check(`short ${w}x${h}: the agents' names stand ${m.narrow ? 'in their own row' : 'in the header'} (${m.above}px above the terminals)`, m.short && m.banner === m.narrow && m.names === (m.narrow ? 0 : 5), m);
+        check(`short ${w}x${h}: the mission is one line and no text shrinks`, m.mission <= 18 && m.missionFont === tall.missionFont && m.nameFont === tall.nameFont, { tall, m });
+        check(`short ${w}x${h}: nothing overflows, overlaps or is cut off`, m.overflow <= 1 && !m.overlap && m.controls && m.viewLines === 1 && m.namesCut.length === 0, m);
+        if (w === 1036) check(`short ${w}x${h}: the terminals get at least 60px more (${tall.above} -> ${m.above})`, tall.above - m.above >= 60, { tall, m });
+    }
+    await rows(1036, 591);
+    const onPage = () => ev("[...document.querySelectorAll('.ssv-tile-jump[aria-current]')].map(e=>e.title).join()");
+    const first = await onPage();
+    await ev("[...document.querySelectorAll('.ssv-tile-jump')].at(-1).click();true");
+    await delay(SETTLE_MS);
+    const last = await onPage();
+    check('short: a name in the header still brings its terminal', last !== first && await ev("(()=>{const t=document.querySelector('.ssv-tile.is-selected').getBoundingClientRect(),g=document.querySelector('.ssv-terminals-grid').getBoundingClientRect();return t.top>=g.top-1&&t.bottom<=g.bottom+1})()"), { first, last });
+    await ev("document.querySelector('.ssv-mission').click();true");
+    await layoutFrames();
+    const card = await ev("(()=>{const r=document.querySelector('.ssv-mission-pop').getBoundingClientRect();return{left:r.left,right:r.right,text:document.querySelector('.ssv-mission-body').textContent.length}})()");
+    check('short: the whole mission is one press away', card.left >= 0 && card.right <= 1036 && card.text > 400, card);
+    await ev("document.querySelector('.ssv-mission').click();true");
+    for (const [w, h] of [[1036, 591], [1290, 741], [800, 600], [480, 600]]) {
+        const shown = await rows(w, h);
+        await ev("document.querySelector('[data-view=board]').click();true");
+        await layoutFrames();
+        const parked = await ev("Math.round(document.querySelector('.ssv-terminals-grid').getBoundingClientRect().height)");
+        check(`short ${w}x${h}: going to the Board resizes no terminal`, parked === shown.grid, { shown: shown.grid, parked });
+        await ev("document.querySelector('[aria-label=\"Terminals\"]').click();true");
+        await layoutFrames();
+    }
+    const before = await rows(1036, 591);
+    await ev("document.getElementById('root').style.display='none';true");
+    await layoutFrames();
+    check('short: a hidden view keeps its layout', await ev("document.querySelector('.ssv-shell').hasAttribute('data-short')"));
+    await ev("document.getElementById('root').style.display='';true");
+    const after = await rows(1036, 591);
+    check('short: and comes back at the same size', after.grid === before.grid, { before, after });
+    await ev("document.querySelector('[data-view=board]').click();true");
+    await layoutFrames();
+    check('short: Board is the way back, and the names leave with the terminals', await ev("!!document.querySelector('.ssb-canvas')&&!document.querySelector('.ssv-header .ssv-tile-jump')"));
+    await screenshot('short-1036x591-board.png');
+    await ev("__fixture.store.setState({sessions:[]});__fixture.setSwarm(__fixture.mk(5,{handoff:true}));true");
+    await viewport(1600, 900);
+    await layoutFrames();
+}
 const SETTLE_MS = 950;
 const FIT_CEILING = 1;
 async function main() {
@@ -1126,6 +1193,12 @@ async function main() {
         await statusTicker();
         await providerTally();
         check('isolated status checks never launch, send or stop agents', (await client.evaluate('__fixture.controller.filter(k=>k!=="setViewActive").length'))===0);
+        assert.deepEqual(results.errors, []);
+        results.pass = true;
+        return;
+    }
+    if (process.argv.includes('--short-only')) {
+        await shortView();
         assert.deepEqual(results.errors, []);
         results.pass = true;
         return;
@@ -1248,6 +1321,7 @@ async function main() {
     await handView();
     await tightBoards();
     await menuKeys();
+    await shortView();
 
     await blockedReasons();
     await resourceTally();

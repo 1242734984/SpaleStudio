@@ -24,7 +24,7 @@ import { boardOnScreen, freeRoom } from './board-room';
 import { crowded, inScreenOrder, layoutSwarm } from './swarm-layout';
 import type { LayoutRoom } from './swarm-layout';
 import { isSubagentTarget, useSubagentStore } from '../../stores/subagent-store';
-import { GRID_GAP, sameGridLayout, terminalGridLayout, type TerminalGridLayout } from './terminal-grid';
+import { GRID_GAP, NARROW_VIEW_W, SHORT_VIEW_H, sameGridLayout, terminalGridLayout, type TerminalGridLayout } from './terminal-grid';
 import { SwarmDock, AgentDetailPane, PlanPane, ChatPane, ActivityPane, RosterPane, MemoryPane, GitPane, MessageModal, useSwarmMemoryUnread } from './SwarmDock';
 import type { PlanFocus } from './SwarmDock';
 import { SwarmCommandBar } from './SwarmCommandBar';
@@ -615,7 +615,24 @@ export const SwarmView: React.FC<SwarmViewProps> = ({ swarm, isActive }) => {
   const [gridLayout, setGridLayout] = useState<TerminalGridLayout>(() => terminalGridLayout(tiles.length, 0, 0));
   const [gridPage, setGridPage] = useState(0);
   const [jumpsCompact, setJumpsCompact] = useState(false);
+  const [short, setShort] = useState(false);
+  const [namesInHeader, setNamesInHeader] = useState(false);
   const tileCount = tiles.length;
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+    // A hidden view measures zero: it keeps what it had, so nothing moves when it comes back.
+    const measure = () => {
+      if (shell.clientHeight <= 0) return;
+      const isShort = shell.clientHeight <= SHORT_VIEW_H;
+      setShort(isShort);
+      setNamesInHeader(isShort && shell.clientWidth > NARROW_VIEW_W);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(shell);
+    return () => ro.disconnect();
+  }, []);
   useEffect(() => {
     const grid = gridRef.current;
     if (!grid) { setGridLayout(current => { const next = terminalGridLayout(tileCount, 0, 0); return sameGridLayout(current, next) ? current : next; }); return; }
@@ -624,13 +641,13 @@ export const SwarmView: React.FC<SwarmViewProps> = ({ swarm, isActive }) => {
       frame = 0;
       const next = terminalGridLayout(tileCount, grid.clientWidth, grid.clientHeight);
       setGridLayout(current => (sameGridLayout(current, next) ? current : next));
-      setJumpsCompact(grid.clientWidth < 220 + tileCount * 100);
+      setJumpsCompact(namesInHeader ? (shellRef.current?.clientWidth ?? 0) < 460 + tileCount * 100 : grid.clientWidth < 220 + tileCount * 100);
     };
     measure();
     const ro = new ResizeObserver(() => { if (!frame) frame = requestAnimationFrame(measure); });
     ro.observe(grid);
     return () => { ro.disconnect(); if (frame) cancelAnimationFrame(frame); };
-  }, [tileCount, terminals]);
+  }, [tileCount, terminals, namesInHeader]);
   const paged = gridLayout.pageRow !== null;
   const pageStride = (gridLayout.pageRow ?? 0) + GRID_GAP;
   const pageCount = paged ? Math.ceil(tileCount / gridLayout.cols) : 1;
@@ -689,9 +706,24 @@ export const SwarmView: React.FC<SwarmViewProps> = ({ swarm, isActive }) => {
   sheetUp.current = showHistoryLoading;
   const behindCover: object = showHistoryLoading || help ? { inert: '', 'aria-hidden': true } : {};
 
+  const tileNav = paged ? (
+    <nav className="ssv-tile-jumps" aria-label={asChats ? 'Agent chats' : 'Agent terminals'} data-compact={jumpsCompact || undefined}>
+      {tiles.map(({ agent }, index) => (
+        <button key={agent.id} type="button" className="ssv-tile-jump" aria-current={tilePage(index) === gridPage || undefined} title={agent.label} aria-label={agent.label}
+          style={{ '--tile-accent': roleColor(agent.role) } as React.CSSProperties}
+          onClick={() => { setSelectedId(agent.id); showTilePage(tilePage(index), true); }}>
+          <RoleMark role={agent.role} size={11} /><span>{agent.label}</span>
+        </button>
+      ))}
+    </nav>
+  ) : (
+    <span className="ssv-terminals-count">{asChats ? <>{liveTiles.filter(x => x.session?.isActive).length} live chats{liveTiles.some(x => !x.session?.isActive) ? ` · ${liveTiles.filter(x => !x.session?.isActive).length} saved` : ''}{standbyTiles.length > 0 ? ` · ${standbyTiles.length} on standby` : ''}</> : <>{liveTiles.filter(x => x.session?.isActive).length} live terminals{liveTiles.some(x => !x.session?.isActive) ? ` · ${liveTiles.filter(x => !x.session?.isActive).length} saved` : ''}{standbyTiles.length > 0 ? ` · ${standbyTiles.length} on standby` : ''}</>}</span>
+  );
+
   return (
-    <div ref={shellRef} className="ssv-shell">
+    <div ref={shellRef} className="ssv-shell" data-short={short || undefined}>
       <SwarmHeader
+        viewsEnd={namesInHeader && terminals && !showHistoryLoading ? tileNav : undefined}
         workflowControls={<WorkflowControls swarm={swarm} onInspectAgent={id => { setSelectedId(id); setPanel('agent-detail'); }} />}
         swarm={headerSwarm} activePanel={panel} onTogglePanel={togglePanel} onShowBoard={() => { setPanel('none'); setTerminals(false); }} onViewTerminals={(view) => {
           const same = (swarm.agentView ?? 'terminal') === view;
@@ -732,22 +764,10 @@ export const SwarmView: React.FC<SwarmViewProps> = ({ swarm, isActive }) => {
             </div>
           </div>}
             <div className={`ssv-terminals${terminals ? '' : ' is-parked'}`} aria-hidden={!terminals || showHistoryLoading || undefined} {...(!terminals || showHistoryLoading ? { inert: '' } as object : {})}>
-              <div className="ssv-terminals-banner">
+              {!namesInHeader && <div className="ssv-terminals-banner">
                 <button type="button" className="ssv-ghost ssv-terminals-back" onClick={() => setTerminals(false)} title="Back to SpaleSwarm"><ArrowLeft size={12} /> <span className="ssv-back-word">Back to SpaleSwarm</span><span className="ssv-back-count"> · {swarm.agents.length} agent{swarm.agents.length === 1 ? '' : 's'}</span></button>
-                {paged ? (
-                  <nav className="ssv-tile-jumps" aria-label={asChats ? 'Agent chats' : 'Agent terminals'} data-compact={jumpsCompact || undefined}>
-                    {tiles.map(({ agent }, index) => (
-                      <button key={agent.id} type="button" className="ssv-tile-jump" aria-current={tilePage(index) === gridPage || undefined} title={agent.label} aria-label={agent.label}
-                        style={{ '--tile-accent': roleColor(agent.role) } as React.CSSProperties}
-                        onClick={() => { setSelectedId(agent.id); showTilePage(tilePage(index), true); }}>
-                        <RoleMark role={agent.role} size={11} /><span>{agent.label}</span>
-                      </button>
-                    ))}
-                  </nav>
-                ) : (
-                  <span className="ssv-terminals-count">{asChats ? <>{liveTiles.filter(x => x.session?.isActive).length} live chats{liveTiles.some(x => !x.session?.isActive) ? ` · ${liveTiles.filter(x => !x.session?.isActive).length} saved` : ''}{standbyTiles.length > 0 ? ` · ${standbyTiles.length} on standby` : ''}</> : <>{liveTiles.filter(x => x.session?.isActive).length} live terminals{liveTiles.some(x => !x.session?.isActive) ? ` · ${liveTiles.filter(x => !x.session?.isActive).length} saved` : ''}{standbyTiles.length > 0 ? ` · ${standbyTiles.length} on standby` : ''}</>}</span>
-                )}
-              </div>
+                {tileNav}
+              </div>}
               {tiles.length === 0 ? (
                 <div className="ssv-terminals-empty">{asChats ? <><b>No live chats</b><span>Launch the agents and their chats appear here.</span></> : <><b>No live terminals</b><span>Launch the agents and their terminals appear here.</span></>}</div>
               ) : (

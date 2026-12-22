@@ -1,6 +1,10 @@
 export const TILE_MIN_W = 420;
 export const TILE_MIN_H = 300;
 export const GRID_GAP = 8;
+/** Up to this height a swarm's rows above its agents are folded: a 1080p screen at 125% or 150%, a 768p laptop. */
+export const SHORT_VIEW_H = 760;
+/** Up to this width the header wraps, and the agents' names keep a row of their own (the 640px rules in swarm-styles.css). */
+export const NARROW_VIEW_W = 640;
 const IDEAL_RATIO = 1.5;
 
 export interface TerminalGridLayout {

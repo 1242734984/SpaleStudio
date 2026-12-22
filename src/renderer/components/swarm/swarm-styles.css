@@ -187,6 +187,25 @@
   .ssv-views, .ssv-scale { flex: 1 1 100%; }
   .ssv-scale { margin: 0 8px 2px; }
 }
+/* A short view (SHORT_VIEW_H): the mission is one line beside the name, and the agents' names stand in the row of
+   views, so the height goes to the terminals. No text gets smaller. The folder shows whole or not at all. */
+.ssv-shell[data-short] .ssv-bar { min-height: 0; padding-block: 4px; row-gap: 2px; }
+.ssv-shell[data-short] .ssv-who { position: relative; flex-direction: row; align-items: center; gap: 10px; }
+.ssv-shell[data-short] .ssv-name { flex: 0 1 auto; max-width: 50%; max-height: 18px; overflow: hidden; }
+.ssv-shell[data-short] .ssv-name-text, .ssv-shell[data-short] .ssv-mission-text { -webkit-line-clamp: 1; }
+.ssv-shell[data-short] .ssv-mission-wrap { position: static; flex: 1 1 0; }
+.ssv-shell[data-short] .ssv-run { padding-block: 0; }
+.ssv-shell[data-short] .ssv-views-row .ssv-terminals-count { font-size: 11px; color: var(--text-tertiary); }
+.ssv-shell[data-short] .ssv-goal-line { flex-wrap: nowrap; max-height: 25px; box-sizing: border-box; overflow: hidden; }
+.ssv-shell[data-short] .ssv-tile-head { padding-block: 3px; }
+@container swarmview (min-width: 1181px) { .ssv-shell[data-short] .ssv-path { display: none; } }
+@container swarmview (min-width: 641px) {
+  /* As tall without the names as with them, so going to the Board resizes no terminal. */
+  .ssv-shell[data-short] .ssv-views-row { min-height: 35px; }
+  .ssv-shell[data-short] .ssv-views { flex: none; }
+  .ssv-shell[data-short] .ssv-scale { flex: 1 1 60px; max-width: 240px; }
+}
+@container swarmview (max-width: 760px) { .ssv-shell[data-short] .ssv-scale:has(+ .ssv-tile-jumps) { display: none; } }
 .ssv-workflow-menu { max-width: calc(100vw - 16px); max-height: min(320px, calc(100dvh - 16px)); overflow: auto; }
 
 .ssb-stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
