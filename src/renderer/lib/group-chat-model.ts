@@ -193,9 +193,18 @@ export function deliveryRef(random: () => number = Math.random): string {
 
 export interface HeardMessage { role: string; text: string }
 
+const askedAt = (history: readonly HeardMessage[], ref: string): number => {
+  for (let i = history.length - 1; i >= 0; i--) if (history[i].role === 'user' && history[i].text.includes(ref)) return i;
+  return -1;
+};
+
+export function sinceAsked<T extends HeardMessage>(history: readonly T[], ref: string): T[] {
+  const at = askedAt(history, ref);
+  return at < 0 ? [] : history.slice(at + 1).filter((message) => message.role !== 'user');
+}
+
 export function answerTo(history: readonly HeardMessage[], ref: string): { heard: boolean; text: string } {
-  let at = -1;
-  for (let i = history.length - 1; i >= 0; i--) if (history[i].role === 'user' && history[i].text.includes(ref)) { at = i; break; }
+  const at = askedAt(history, ref);
   if (at < 0) return { heard: false, text: '' };
   const said: string[] = [];
   for (const message of history.slice(at + 1)) {

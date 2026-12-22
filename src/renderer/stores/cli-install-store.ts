@@ -20,6 +20,7 @@ export interface CliInstall {
   nativeSequence?: number;
   nativeBlocksLaunch?: boolean;
   completionToken?: string;
+  update?: true;
   phase: CliInstallPhase;
   progress: number;
   error?: string;
@@ -58,7 +59,7 @@ interface CliInstallStore {
   installs: Record<string, CliInstall>;
   isInstalling: (cliId: string) => boolean;
   getInstall: (cliId: string) => CliInstall | undefined;
-  beginInstall: (cliId: string, cliName: string, sessionId: string, completionToken?: string) => void;
+  beginInstall: (cliId: string, cliName: string, sessionId: string, completionToken?: string, update?: boolean) => void;
   dismiss: (cliId: string) => void;
   failInstall: (cliId: string, error: string) => void;
 }
@@ -74,7 +75,7 @@ export const useCliInstallStore = create<CliInstallStore>((set, get) => ({
 
   getInstall: (cliId) => get().installs[cliId],
 
-  beginInstall: (cliId, cliName, sessionId, completionToken) => {
+  beginInstall: (cliId, cliName, sessionId, completionToken, update) => {
     const now = Date.now();
     set((s) => ({
       installs: {
@@ -84,6 +85,7 @@ export const useCliInstallStore = create<CliInstallStore>((set, get) => ({
           cliName,
           sessionId,
           completionToken,
+          ...(update ? { update: true as const } : {}),
           phase: 'starting',
           progress: 0,
           startedAt: now,

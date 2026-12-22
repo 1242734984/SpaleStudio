@@ -41,6 +41,17 @@ f.release=id=>{f.holds[id]?.release();return true;};
 const trackerUrl='/lib/tile-conversation.ts';
 f.watch=async()=>{try{const m=await import(/* @vite-ignore */ trackerUrl);m.watchTileConversations();return true;}catch{return false;}};
 const {TileChat}=await import('/components/terminal/TileChat.tsx');
+f.live=async(id,archiveId)=>{
+ const [{observeAgentTurns},screen,{useTerminalStore},{Terminal}]=await Promise.all([import('/lib/agent-turns.ts'),import('/lib/agent-screen.ts'),import('/stores/terminal-store.ts'),import('@xterm/xterm')]);
+ useTerminalStore.setState({sessions:[f.session(id,'claude',archiveId,'key-'+id)]});
+ const term=new Terminal({cols:100,rows:40,scrollback:1000,allowProposedApi:true});screen.watchAgentScreen(id,term);
+ let state='idle',at=Date.now()-60000;const tell=()=>observeAgentTurns([{id,archiveId,state:'agent',cliId:'claude',turn:{state,at,conversation:'conv-'+id}}]);
+ const timer=setInterval(tell,500);tell();
+ const seen=f.seen={bars:[],clock:false,said:0,order:''};const look=setInterval(()=>{const tile=document.getElementById('tile-'+id);const bar=tile?.querySelector('.chat-working-row b')?.textContent??'';
+  if(seen.bars.at(-1)!==bar)seen.bars.push(bar);if(tile?.querySelector('.chat-working-row__time'))seen.clock=true;seen.said=Math.max(seen.said,f.count(id,'Ping is a network utility'));
+  const text=f.text(id);if(text.includes('Ping is a network utility')&&text.includes('ping -n 5 127.0.0.1')&&tile.querySelector('.chat-working-row'))seen.order=text.indexOf('Ping is a network utility')<text.lastIndexOf('ping -n 5 127.0.0.1')?'said first':'command first';},80);
+ return{turn:next=>{state=next;at=Date.now();tell();},play:async(chunks,speed)=>{let was=chunks[0][0];for(const [time,data] of chunks){const pause=(time-was)*1000/speed;if(pause>4)await new Promise(r=>setTimeout(r,pause));was=time;await new Promise(r=>term.write(data,r));}},end:()=>{clearInterval(timer);clearInterval(look);screen.unwatchAgentScreen(id,term);term.dispose();}};
+};
 f.session=(id,cliId,archiveId,historyKey)=>({id,type:'agent',name:'Agent '+id,cwd:'D:/fixture',shell:'pwsh.exe',createdAt:1,isActive:true,cliId,archiveId,historyKey});
 f.mount=(id,session,visible=true)=>{let host=document.getElementById('tile-'+id);
  if(!host){host=document.createElement('div');host.id='tile-'+id;host.style.cssText='height:360px;position:relative;display:flex';document.getElementById('root').append(host);f.roots[id]=createRoot(host);}
@@ -103,9 +114,9 @@ async function check(name, expression) {
   console.log('FAIL ' + name + ' [' + JSON.stringify(value) + ']');
 }
 /** A picture of what the check looks at, kept when the check was given a folder. */
-async function picture(name) {
+async function picture(name, tile = 'tile-s1') {
   if (!artifactArg) return;
-  const box = await client.evaluate(`(()=>{const e=document.getElementById('tile-s1');e.style.height='560px';e.scrollIntoView();const r=e.getBoundingClientRect();return{x:r.x+scrollX,y:r.y+scrollY,width:r.width,height:r.height};})()`);
+  const box = await client.evaluate(`(()=>{const e=document.getElementById('${tile}');e.style.height='560px';e.scrollIntoView();const r=e.getBoundingClientRect();return{x:r.x+scrollX,y:r.y+scrollY,width:r.width,height:r.height};})()`);
   await delay(250);
   const shot = await client.call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { ...box, scale: 1.5 } });
   fs.writeFileSync(path.join(artifact, name), Buffer.from(shot.data, 'base64'));
@@ -117,7 +128,7 @@ const unread = (...ids) => ids.map(id => `!__fixture.reads().includes(${JSON.str
 
 async function main() {
   const { createServer } = await import(pathToFileURL(path.join(repo, 'node_modules/vite/dist/node/index.js')).href);
-  server = await createServer({ configFile: path.join(repo, 'vite.renderer.config.ts'), cacheDir: path.join(artifact, 'vite-cache'), server: { host: '127.0.0.1', port, strictPort: true, hmr: false }, logLevel: 'warn', optimizeDeps: { noDiscovery: true, include: ['react', 'react-dom/client', 'lucide-react'] }, plugins: [{ name: 'tile-chat-fixture', enforce: 'pre', transform(_code, id) {
+  server = await createServer({ configFile: path.join(repo, 'vite.renderer.config.ts'), cacheDir: path.join(artifact, 'vite-cache'), server: { host: '127.0.0.1', port, strictPort: true, hmr: false }, logLevel: 'warn', optimizeDeps: { noDiscovery: true, include: ['react', 'react-dom/client', 'lucide-react', '@xterm/xterm'] }, plugins: [{ name: 'tile-chat-fixture', enforce: 'pre', transform(_code, id) {
     if (originalTileChat && id.split('?')[0].replaceAll('\\', '/').endsWith('/src/renderer/components/terminal/TileChat.tsx')) return { code: originalTileChat, map: null };
   }, configureServer(vite) {
     vite.middlewares.use(async (req, res, next) => {
@@ -212,7 +223,7 @@ async function main() {
   await client.evaluate(`__fixture.unmount('t6');__fixture.readsBeforeRemount=__fixture.reads().length;__fixture.mount('t6',__fixture.session('t6','claude','arch-t6','key-t6'))`);
   await settle(`${shows('t6', 'T6_AFTER_CLEAR')}||${shows('t6', 'T6_QUESTION')}`);
   await check('A chat face mounted again reads only the conversation the CLI is running',
-    `${shows('t6', 'T6_AFTER_CLEAR')}&&${never('t6', 'T6_QUESTION')}&&__fixture.reads().slice(__fixture.readsBeforeRemount).every(id=>id==='conv-t6-cleared')`);
+    `${shows('t6', 'T6_AFTER_CLEAR')}&&${never('t6', 'T6_QUESTION')}&&(r=>r.includes('conv-t6-cleared')&&r.every(id=>id==='conv-t6-cleared'))(__fixture.reads().slice(__fixture.readsBeforeRemount).filter(id=>id.startsWith('conv-t6')))`);
 
   await client.evaluate(`__fixture.bindings['arch-t5']={terminal:'t5',provider:'claude',native:'conv-t5-intent'};
     __fixture.mount('t5',__fixture.session('t5','claude','arch-t5','key-t5'))`);
@@ -252,11 +263,34 @@ async function main() {
   await check('A turn that began before the chat face opened is followed while it runs',
     String(await settle(shows('t8', 'T8_PROGRESS'), 3500)));
   await hook('t8.g1', { hook_event_name: 'Stop', session_id: 'conv-t8', cli: 'claude', agent: 'claude', spale_archive_id: 'arch-t8' });
-  await delay(600);
+  await delay(3200);
   await client.evaluate(`__fixture.t8Reads=__fixture.reads().filter(id=>id==='conv-t8').length;true`);
   await delay(2600);
-  await check('The turn end stops the following reads',
-    `__fixture.reads().filter(id=>id==='conv-t8').length===__fixture.t8Reads`);
+  await check('After the turn end it is read only now and then',
+    `__fixture.reads().filter(id=>id==='conv-t8').length<=__fixture.t8Reads+1`);
+
+  const recording = fs.readFileSync(path.join(__dirname, 'fixtures/agent-screen/claude-2.1.355.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  await client.evaluate(`__fixture.bindings['arch-t20']={terminal:'t20',provider:'claude'};
+    __fixture.conversations['conv-t20']=[{id:'t20-u',role:'user',text:'T20_QUESTION'}];
+    __fixture.mount('t20',__fixture.session('t20','claude','arch-t20','key-t20'));true`);
+  await client.evaluate(`(async()=>{__fixture.t20=await __fixture.live('t20','arch-t20');return true;})()`);
+  await check('With no hooks at all, the running process names the conversation', String(await settle(shows('t20', 'T20_QUESTION'), 3000)));
+  await check('...and an idle agent has no work bar', `!document.querySelector('#tile-t20 .chat-working-row')`);
+  await client.evaluate(`__fixture.t20.turn('working');__fixture.t20Play=__fixture.t20.play(${JSON.stringify(recording.filter(([time]) => time < 14.6))},2);true`);
+  await check('...its work bar is there as soon as its process says it works', String(await settle(`!!document.querySelector('#tile-t20 .chat-working-row')`, 1500)));
+  await settle(`__fixture.seen.said===1`, 9000);
+  await client.evaluate(`__fixture.conversations['conv-t20'].push({id:'t20-start',role:'tool',text:'Tool: Bash\\n{"command":"ping -n 5 127.0.0.1"}',callId:'c20',started:true});true`);
+  await client.evaluate('__fixture.t20Play.then(()=>true)');
+  await picture('live-work.png', 'tile-t20');
+  const live = await client.evaluate('__fixture.seen');
+  results.live = live;
+  await check('...it says Thinking, then names the tool, with the clock', String(live.bars.some(text => text.startsWith('Thinking')) && live.bars.some(text => /ping/i.test(text)) && live.clock));
+  await check('...what it says is there before its file has it, once, above the tool it then calls', String(live.said === 1 && live.order === 'said first'));
+  await client.evaluate(`__fixture.conversations['conv-t20'].push({id:'t20-a',role:'assistant',text:'Ping is a network utility that sends ICMP Echo Request packets to a host and waits for Echo Reply packets to check whether it is reachable. It also reports round-trip times and packet loss, which helps you diagnose connectivity and latency problems.'},{id:'t20-c',role:'tool',text:'Tool: Bash\\n{"command":"ping -n 5 127.0.0.1"}',callId:'c20'},{id:'t20-r',role:'tool',text:'T20_OUTPUT',callId:'c20'},{id:'t20-e',role:'assistant',text:'T20_DONE'});__fixture.t20.play(${JSON.stringify(recording.filter(([time]) => time >= 14.6))},2).then(()=>{__fixture.t20.turn('idle');});true`);
+  await settle(`${shows('t20', 'T20_DONE')}&&!document.querySelector('#tile-t20 .chat-working-row')`, 6000);
+  await check('...and once it is done the bar is gone, nothing is there twice and the call is one row',
+    `${shows('t20', 'T20_DONE')}&&!document.querySelector('#tile-t20 .chat-working-row')&&__fixture.count('t20','Ping is a network utility')===1&&__fixture.count('t20','ping -n 5 127.0.0.1')===1`);
+  await client.evaluate(`__fixture.t20.end();__fixture.unmount('t20');true`);
 
   await client.evaluate(`__fixture.bindings['arch-t9']={terminal:'t9',provider:'codex',native:'conv-t9'};
     __fixture.conversations['conv-t9']=[

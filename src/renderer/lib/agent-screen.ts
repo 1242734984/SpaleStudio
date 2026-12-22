@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import type { IBufferLine, IDisposable, Terminal } from '@xterm/xterm';
+import type { IBufferCell, IBufferLine, IDisposable, Terminal } from '@xterm/xterm';
+import type { AgentTurnState } from '../../shared/types';
 
 // What an agent CLI says on its own screen: which CLI has started in a terminal, and the model and effort it says
 // it runs on. For an agent reached through an ssh typed in a terminal this is the one source that needs nothing of
@@ -44,7 +45,7 @@ const named = (text: string): string | undefined => {
  * (program text `]7501;state=`, `:msg=:title=:app=:progress=:kind=`). Both were seen on their real first screens.
  * Claude Code 2.1.341 only asks `ESC ] 7501 ; ?` and sends states once a terminal answers, which this app does not.
  */
-export function statusSignal(data: string): { cli?: ScreenCli; ended?: true } | null {
+export function statusSignal(data: string): { cli?: ScreenCli; ended?: true; turn?: AgentTurnState } | null {
   if (data.length > 2048) return null;
   const fields = new Map<string, string>();
   for (const part of data.split(':')) {
@@ -55,8 +56,12 @@ export function statusSignal(data: string): { cli?: ScreenCli; ended?: true } | 
   if (!state) return null;
   if (state === 'clear') return { ended: true };
   const app = fields.get('app');
-  return app === 'codex' || app === 'opencode' ? { cli: app } : null;
+  if (app !== 'codex' && app !== 'opencode') return null;
+  const turn = STATUS_TURNS[state];
+  return { cli: app, ...(turn ? { turn } : {}) };
 }
+
+const STATUS_TURNS: Record<string, AgentTurnState | undefined> = { working: 'working', blocked: 'waiting', idle: 'idle', done: 'idle', error: 'idle' };
 
 /**
  * The window title Claude Code 2.1.341 sets, as seen on its real first screens: `Claude Code` as it starts, then
@@ -70,6 +75,11 @@ export function claudeTitle(title: string): 'start' | 'running' | 'maybe' | 'lef
   if (/^[^\sA-Za-z0-9] Claude Code$/u.test(title)) return 'running';
   if (/^[^\sA-Za-z0-9] \S/u.test(title)) return 'maybe';
   return title === '' ? 'left' : null;
+}
+
+export function claudeTitleTurn(title: string): AgentTurnState | null {
+  if (/^\u2733 \S/u.test(title)) return 'idle';
+  return /^[\u25d0-\u25d3\u2801-\u28ff] \S/u.test(title) ? 'working' : null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -199,7 +209,7 @@ export function readClaudeEffort(rows: readonly string[], cols: number, fullscre
 }
 
 /** What Claude Code's line over its input box says while it works: since when it has, and how many tokens it wrote. */
-export interface ScreenWork { seconds?: number; tokens?: string }
+export interface ScreenWork { seconds?: number; tokens?: string; thinking?: boolean }
 
 const WORK_LINE = /^\s{0,3}[·✢✳✶✻✽*•◦]\s+(?:\S.{0,70}…|Working)\s*(?:\((.*?)\)?)?\s*$/u;
 const WORK_TIME = /^(?:(\d+)d\s*)?(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?$/;
@@ -219,10 +229,57 @@ export function readClaudeWork(rows: readonly string[]): ScreenWork | null {
       if (time && work.seconds === undefined) work.seconds = Number(time[1] ?? 0) * 86_400 + Number(time[2] ?? 0) * 3600 + Number(time[3] ?? 0) * 60 + Number(time[4] ?? 0);
       const tokens = WORK_TOKENS.exec(part);
       if (tokens && work.tokens === undefined) work.tokens = tokens[1].replace(/\s/g, '');
+      if (part.startsWith('thinking')) work.thinking = true;
     }
     return work;
   }
   return null;
+}
+
+export type Ink = 'plain' | 'grey' | 'other';
+export interface InkRow { text: string; ink: (at: number) => Ink }
+
+const startOf = (text: string): number => text.search(/\S/);
+const stepRow = (row: InkRow): boolean => /^● [^\s⎿]/u.test(row.text) && row.ink(0) === 'grey' && row.ink(2) !== 'grey';
+
+export function readClaudeSaid(rows: readonly InkRow[], cols: number, box: { upper: number } | null): string | null {
+  const end = box?.upper ?? rows.length;
+  let start = end - 1;
+  for (; start >= 0; start--) {
+    const row = rows[start];
+    if (/^❯ \S/u.test(row.text)) return null;
+    if (row.text.startsWith('● ') && row.ink(0) === 'plain' && row.ink(2) !== 'grey') break;
+  }
+  if (start < 0) return null;
+  let text = rows[start].text.slice(2).trim();
+  let before = rows[start].text.trimEnd().length;
+  let gap = false;
+  for (let y = start + 1; y < end; y++) {
+    const line = rows[y].text.trimEnd();
+    if (!line) { gap = true; continue; }
+    const at = startOf(line);
+    if (at < 2 || line[at] === '⎿' || rows[y].ink(at) === 'grey') break;
+    const wrapped = !gap && before + 1 + line.slice(at).split(' ')[0].length > cols - 3;
+    text += (gap ? '\n\n' : wrapped ? ' ' : '\n') + line.slice(wrapped ? at : 2);
+    before = line.length;
+    gap = false;
+  }
+  return text.trim() || null;
+}
+
+export function readClaudeDoing(rows: readonly InkRow[], box: { upper: number } | null): string | null {
+  const end = box?.upper ?? rows.length;
+  let start = end - 1;
+  while (start >= 0 && !stepRow(rows[start])) start--;
+  if (start < 0) return null;
+  let text = rows[start].text.slice(2).trim();
+  for (let y = start + 1; y < end; y++) {
+    const line = rows[y].text;
+    const at = startOf(line);
+    if (at !== 2 || line[at] === '⎿' || rows[y].ink(at) === 'grey') break;
+    text += ` ${line.trim()}`;
+  }
+  return text.replace(/\s+/g, ' ').replace(/ · \d+[smh](?: \d+[smh])*$/u, '').trim() || null;
 }
 
 const CLAUDE_MODE_LINE = /^ {2}(?:⏸|⏵⏵) (manual mode|accept edits|auto mode|bypass permissions|plan mode) on(?: |$)/u;
@@ -330,7 +387,10 @@ export interface AgentScreen {
   /** The permission mode the CLI shows (Claude Code's line under its input box), kept while that line shows something else. */
   mode?: ScreenMode;
   /** What Claude Code says of its work while it works: since when (milliseconds), and the tokens it wrote. */
-  work?: { since?: number; tokens?: string };
+  work?: { since?: number; tokens?: string; thinking?: boolean; writing?: boolean };
+  turn?: AgentTurnState;
+  turnAt?: number;
+  live?: { said?: string; doing?: string };
   /** When what this says last changed (milliseconds, always rising): the larger `at`, the newer the statement. */
   at: number;
   /** When `model` was last read anew. Claude Code names its model once, at the start of a run; its effort hint changes later. */
@@ -373,27 +433,96 @@ function said(id: string, cli: ScreenCli, says: ScreenSays, whole: boolean): voi
   if (model === had.model && effort === had.effort && mode === had.mode) return;
   const at = nextAt();
   const modelAt = model ? (model === had.model ? had.modelAt ?? had.at : at) : undefined;
-  put(id, { cli, ...(model ? { model, modelAt } : {}), ...(effort ? { effort } : {}), ...(mode ? { mode } : {}), ...(had.work ? { work: had.work } : {}), at });
+  const { model: _model, modelAt: _modelAt, effort: _effort, mode: _mode, ...rest } = had;
+  put(id, { ...rest, ...(model ? { model, modelAt } : {}), ...(effort ? { effort } : {}), ...(mode ? { mode } : {}), at });
+}
+
+function turned(id: string, turn: AgentTurnState): void {
+  const had = useAgentScreenStore.getState().byId[id];
+  if (had && had.turn !== turn) put(id, { ...had, turn, turnAt: Date.now() });
 }
 
 /** The clock on the screen is whole seconds, read now and then: one that says the same start stays as it is. */
 const SAME_START_MS = 2_500;
+const WRITING_MS = 1_500;
+const DOING_MS = 2_500;
+const grew = new Map<string, number>();
+const didAt = new Map<string, number>();
+const followers = new Map<string, number>();
 function works(id: string, seen: ScreenWork | null): void {
   const had = useAgentScreenStore.getState().byId[id];
-  if (!had || had.cli !== 'claude') return;
-  if (!seen) { if (had.work) { const { work: _over, ...rest } = had; put(id, rest); } return; }
+  if (!had || had.cli === 'opencode') return;
+  if (!seen) {
+    grew.delete(id);
+    if (had.work || had.live) { const { work: _over, live: _live, ...rest } = had; put(id, rest); }
+    return;
+  }
   const start = seen.seconds === undefined ? undefined : Date.now() - seen.seconds * 1000;
   const anew = start !== undefined && had.work?.since !== undefined && start - had.work.since > SAME_START_MS;
   const since = start === undefined ? had.work?.since : had.work?.since !== undefined && Math.abs(start - had.work.since) <= SAME_START_MS ? had.work.since : start;
   const tokens = seen.tokens ?? (anew ? undefined : had.work?.tokens);
-  if (had.work && had.work.since === since && had.work.tokens === tokens) return;
-  put(id, { ...had, work: { ...(since === undefined ? {} : { since }), ...(tokens ? { tokens } : {}) } });
+  if (seen.tokens && seen.tokens !== had.work?.tokens) grew.set(id, Date.now());
+  const thinking = seen.thinking === true;
+  const writing = !thinking && followers.has(id) && Date.now() - (grew.get(id) ?? 0) < WRITING_MS;
+  if (had.work && had.work.since === since && had.work.tokens === tokens && !!had.work.thinking === thinking && !!had.work.writing === writing) return;
+  put(id, { ...had, work: { ...(since === undefined ? {} : { since }), ...(tokens ? { tokens } : {}), ...(thinking ? { thinking } : {}), ...(writing ? { writing } : {}) } });
+}
+
+export function followAgentScreen(id: string): () => void {
+  followers.set(id, (followers.get(id) ?? 0) + 1);
+  watches.get(id)?.read();
+  let over = false;
+  return () => {
+    if (over) return;
+    over = true;
+    const left = (followers.get(id) ?? 1) - 1;
+    if (left > 0) { followers.set(id, left); return; }
+    followers.delete(id);
+    const had = useAgentScreenStore.getState().byId[id];
+    if (had?.live) { const { live: _live, ...rest } = had; put(id, rest); }
+  };
+}
+
+const LIVE_ABOVE = 300;
+function inkAt(line: IBufferLine | undefined, at: number, cell: IBufferCell): Ink {
+  if (!line?.getCell(at, cell)) return 'other';
+  if (cell.isDim()) return 'grey';
+  if (cell.isFgDefault()) return 'plain';
+  const colour = cell.getFgColor();
+  if (cell.isFgPalette()) return colour === 7 || colour === 15 ? 'plain' : colour === 8 ? 'grey' : 'other';
+  const red = (colour >> 16) & 255;
+  if (red !== ((colour >> 8) & 255) || red !== (colour & 255)) return 'other';
+  return red === 0 || red === 255 ? 'plain' : red >= 0x40 && red <= 0xd8 ? 'grey' : 'other';
+}
+
+function readLive(id: string, term: Terminal): void {
+  const had = useAgentScreenStore.getState().byId[id];
+  if (!had || had.cli !== 'claude' || !had.work || !followers.has(id)) return;
+  const buffer = term.buffer.active;
+  const top = Math.max(0, buffer.baseY - LIVE_ABOVE);
+  const cell = buffer.getNullCell();
+  const rows: InkRow[] = [];
+  for (let y = top; y < buffer.baseY + term.rows; y++) {
+    const line = buffer.getLine(y);
+    rows.push({ text: textOf(line), ink: at => inkAt(line, at, cell) });
+  }
+  const above = rows.length - term.rows;
+  const seen = claudeInputBox(rows.slice(above).map(row => row.text), term.cols);
+  const box = seen ? { upper: seen.upper + above } : null;
+  const said = readClaudeSaid(rows, term.cols, box) ?? undefined;
+  let doing = readClaudeDoing(rows, box) ?? undefined;
+  if (doing) didAt.set(id, Date.now());
+  else if (Date.now() - (didAt.get(id) ?? 0) < DOING_MS) doing = had.live?.doing;
+  if (had.live?.said === said && had.live?.doing === doing) return;
+  put(id, { ...had, live: { ...(said ? { said } : {}), ...(doing ? { doing } : {}) } });
 }
 
 /** The agent in a terminal ended: what it said is forgotten, and the next CLI to start there is learned anew. */
 export function forgetAgentScreen(id: string): void {
   maybeClaude.delete(id);
   runs.delete(id);
+  grew.delete(id);
+  didAt.delete(id);
   if (id in useAgentScreenStore.getState().byId) put(id, null);
 }
 
@@ -401,6 +530,7 @@ export function forgetAgentScreen(id: string): void {
 const SETTLE_MS = 300;
 /** A working agent redraws its spinner without a pause: its mode line is read this often all the same. */
 const BUSY_MS = 1500;
+const FOLLOWED_MS = 400;
 /** Rows above the screen read for Claude Code's header, which the classic renderer soon scrolls up. */
 const ABOVE = 12;
 
@@ -447,6 +577,7 @@ function readScreen(id: string, term: Terminal): void {
   if (run.cli === 'codex') {
     const says = readCodexScreen(screen);
     if (says) said(id, 'codex', says, true);
+    works(id, readClaudeWork(screen));
   } else if (run.cli === 'opencode') {
     const says = readOpenCodeScreen(screen, (y) => styledRow(term, buffer.baseY + y));
     if (says) said(id, 'opencode', says, true);
@@ -459,23 +590,26 @@ function readScreen(id: string, term: Terminal): void {
     const mode = readClaudeMode(screen, term.cols);
     if (header || effort || mode) said(id, 'claude', { ...header, ...(effort ? { effort } : {}), ...(mode ? { mode } : {}) }, false);
     works(id, readClaudeWork(screen));
+    readLive(id, term);
   }
 }
 
 /** Claude Code's mode and its work, while its screen is still being drawn: one line of its own frame each, or nothing. */
 function readMode(id: string, term: Terminal): void {
   settleMaybe(id, term);
-  if (runs.get(id)?.cli !== 'claude') return;
+  const cli = runs.get(id)?.cli;
+  if (cli !== 'claude' && cli !== 'codex') return;
   const buffer = term.buffer.active;
   const screen: string[] = [];
   for (let y = 0; y < term.rows; y++) screen.push(textOf(buffer.getLine(buffer.baseY + y)));
-  const mode = readClaudeMode(screen, term.cols);
+  const mode = cli === 'claude' ? readClaudeMode(screen, term.cols) : undefined;
   if (mode) said(id, 'claude', { mode }, false);
   const work = readClaudeWork(screen);
   if (work) works(id, work);
+  readLive(id, term);
 }
 
-interface Watch { term: Terminal; dispose: () => void }
+interface Watch { term: Terminal; dispose: () => void; read: () => void }
 const watches = new Map<string, Watch>();
 
 /**
@@ -498,7 +632,7 @@ export function watchAgentScreen(id: string, term: Terminal, options?: { replayi
   const fire = () => {
     const wait = due - Date.now();
     if (wait > 0) {
-      if (Date.now() - unread >= BUSY_MS) {
+      if (Date.now() - unread >= (followers.has(id) ? FOLLOWED_MS : BUSY_MS)) {
         unread = Date.now();
         try { readMode(id, term); } catch { /* the view was disposed before it was unwatched */ }
       }
@@ -517,6 +651,7 @@ export function watchAgentScreen(id: string, term: Terminal, options?: { replayi
     const signal = replaying() ? null : statusSignal(data);
     if (signal?.ended) forgetAgentScreen(id);
     else if (signal?.cli && runs.get(id)?.cli !== signal.cli) begin(id, signal.cli, false);
+    if (signal?.turn) turned(id, signal.turn);
     arm();
     return false;
   }));
@@ -528,11 +663,14 @@ export function watchAgentScreen(id: string, term: Terminal, options?: { replayi
     else if (seen === 'maybe' && run?.cli !== 'claude') maybeClaude.add(id);
     else if (seen === 'left' && run?.cli === 'claude') forgetAgentScreen(id);
     else maybeClaude.delete(id);
+    const turn = !replaying() && runs.get(id)?.cli === 'claude' ? claudeTitleTurn(title) : null;
+    if (turn) turned(id, turn);
     arm();
   }));
   disposables.push(term.onWriteParsed(arm));
   watches.set(id, {
     term,
+    read: arm,
     dispose: () => {
       if (timer) clearTimeout(timer);
       for (const disposable of disposables) disposable.dispose();

@@ -40,12 +40,12 @@ export async function agentUpdateFinished(cli: string, onProgress?: PreparationL
   } catch { }
 }
 
-export async function prepareAgentCli(cli: string, onProgress?: PreparationListener): Promise<CliResolveResult> {
+export async function prepareAgentCli(cli: string, onProgress?: PreparationListener, newest = false): Promise<CliResolveResult> {
   const bin = providerBin(cli);
   if (bin !== 'codex' || !window.spalestudio.cliPrepareLaunch) return resolveAgentCli(cli);
   let flight = preparations.get(bin);
   const ready = prepared.get(bin);
-  if (!flight && ready && Date.now() - ready.at < PREPARED_MS) return ready.result;
+  if (!newest && !flight && ready && Date.now() - ready.at < PREPARED_MS) return ready.result;
   prepared.delete(bin);
   if (!flight) {
     const startedAt = Date.now();
@@ -72,7 +72,7 @@ export async function prepareAgentCli(cli: string, onProgress?: PreparationListe
     };
     current.promise = Promise.resolve().then(async () => {
       try {
-        const pending = window.spalestudio.cliPrepareLaunch!(bin);
+        const pending = newest && window.spalestudio.cliUpdateNow ? window.spalestudio.cliUpdateNow(bin) : window.spalestudio.cliPrepareLaunch!(bin);
         void poll();
         const result = await pending;
         if (!result || typeof result !== 'object') throw new Error('Codex preparation could not be confirmed. Your conversation was kept.');

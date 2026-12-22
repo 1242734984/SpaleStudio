@@ -14,6 +14,7 @@ import { endTerminalIO } from '../../lib/terminal-io';
 import { forgetTerminalArchive } from '../../lib/terminal-history';
 import { isAway, isWatching, markReadOn, onWindowStateChange, unreadFromAgents } from '../../lib/notify';
 import { TerminalPanel } from '../terminal/TerminalPanel';
+import { setSwarmAgentView } from '../../lib/swarm/agent-view';
 import { SwarmHeader } from './SwarmHeader';
 import { WorkflowControls } from './WorkflowControls';
 import type { DockTab } from './SwarmHeader';
@@ -170,7 +171,7 @@ const DebriefCard: React.FC<{ swarm: SwarmRecord; completedAt: number; onViewTer
         </div>
         <div className="ssv-debrief-foot">
           <span className="ssv-debrief-note">{hasLive ? 'The agents are still open, so you can keep going.' : 'Every terminal is closed.'}</span>
-          {onViewTerminals && <button type="button" className="ssv-ghost" onClick={onViewTerminals}>Terminals</button>}
+          {onViewTerminals && <button type="button" className="ssv-ghost" onClick={onViewTerminals}>{swarm.agentView === 'chat' ? 'Chats' : 'Terminals'}</button>}
           {hasLive && <button type="button" className="ssv-ghost danger" onClick={onStopAll} title="These agents keep a terminal open until you close them here.">Stop all</button>}
           <button type="button" className="ssv-press" onClick={() => { onDismiss(); onFocusBar(); }}>{hasLive ? 'Keep going' : 'New mission'}</button>
         </div>
@@ -202,6 +203,7 @@ export const SwarmView: React.FC<SwarmViewProps> = ({ swarm, isActive }) => {
   const [densityOpen, setDensityOpen] = useState(false);
   const densityRef = useRef<HTMLButtonElement>(null);
   const [terminals, setTerminals] = useState(false);
+  const asChats = swarm.agentView === 'chat';
   const [archiveRetry, setArchiveRetry] = useState(0);
   const historyOnOpen = useMemo(() => new Set(swarm.agents.filter(a =>
     a.sessionId || a.lastSessionId || a.archiveId || a.historyKey).map(a => a.id)), [ws, swarm.createdAt]);
@@ -691,7 +693,11 @@ export const SwarmView: React.FC<SwarmViewProps> = ({ swarm, isActive }) => {
     <div ref={shellRef} className="ssv-shell">
       <SwarmHeader
         workflowControls={<WorkflowControls swarm={swarm} onInspectAgent={id => { setSelectedId(id); setPanel('agent-detail'); }} />}
-        swarm={headerSwarm} activePanel={panel} onTogglePanel={togglePanel} onShowBoard={() => { setPanel('none'); setTerminals(false); }} onViewTerminals={() => setTerminals((t) => !t)} terminalsOpen={terminals}
+        swarm={headerSwarm} activePanel={panel} onTogglePanel={togglePanel} onShowBoard={() => { setPanel('none'); setTerminals(false); }} onViewTerminals={(view) => {
+          const same = (swarm.agentView ?? 'terminal') === view;
+          if (!same) setSwarmAgentView(ws, view);
+          setTerminals((open) => !open || !same);
+        }} terminalsOpen={terminals}
         launchableIds={launchable} resumableCount={resumable} onLaunch={(ids, resume) => { if (resume) void swarmController.resumeMission(ws, ids); else void swarmController.launchAgents(ws, ids); }}
         canResumeWatchers={canResumeWatchers} onResumeWatchers={() => swarmController.resumeWatchers(ws)}
         canReengage={canReengage} onReengage={(resume) => void swarmController.reengage(ws, swarm.agents.map((a) => a.id), { resumeSessions: resume })}
@@ -729,7 +735,7 @@ export const SwarmView: React.FC<SwarmViewProps> = ({ swarm, isActive }) => {
               <div className="ssv-terminals-banner">
                 <button type="button" className="ssv-ghost ssv-terminals-back" onClick={() => setTerminals(false)} title="Back to SpaleSwarm"><ArrowLeft size={12} /> <span className="ssv-back-word">Back to SpaleSwarm</span><span className="ssv-back-count"> · {swarm.agents.length} agent{swarm.agents.length === 1 ? '' : 's'}</span></button>
                 {paged ? (
-                  <nav className="ssv-tile-jumps" aria-label="Agent terminals" data-compact={jumpsCompact || undefined}>
+                  <nav className="ssv-tile-jumps" aria-label={asChats ? 'Agent chats' : 'Agent terminals'} data-compact={jumpsCompact || undefined}>
                     {tiles.map(({ agent }, index) => (
                       <button key={agent.id} type="button" className="ssv-tile-jump" aria-current={tilePage(index) === gridPage || undefined} title={agent.label} aria-label={agent.label}
                         style={{ '--tile-accent': roleColor(agent.role) } as React.CSSProperties}
@@ -739,11 +745,11 @@ export const SwarmView: React.FC<SwarmViewProps> = ({ swarm, isActive }) => {
                     ))}
                   </nav>
                 ) : (
-                  <span className="ssv-terminals-count">{liveTiles.filter(x => x.session?.isActive).length} live terminals{liveTiles.some(x => !x.session?.isActive) ? ` · ${liveTiles.filter(x => !x.session?.isActive).length} saved` : ''}{standbyTiles.length > 0 ? ` · ${standbyTiles.length} on standby` : ''}</span>
+                  <span className="ssv-terminals-count">{asChats ? <>{liveTiles.filter(x => x.session?.isActive).length} live chats{liveTiles.some(x => !x.session?.isActive) ? ` · ${liveTiles.filter(x => !x.session?.isActive).length} saved` : ''}{standbyTiles.length > 0 ? ` · ${standbyTiles.length} on standby` : ''}</> : <>{liveTiles.filter(x => x.session?.isActive).length} live terminals{liveTiles.some(x => !x.session?.isActive) ? ` · ${liveTiles.filter(x => !x.session?.isActive).length} saved` : ''}{standbyTiles.length > 0 ? ` · ${standbyTiles.length} on standby` : ''}</>}</span>
                 )}
               </div>
               {tiles.length === 0 ? (
-                <div className="ssv-terminals-empty"><b>No live terminals</b><span>Launch the agents and their terminals appear here.</span></div>
+                <div className="ssv-terminals-empty">{asChats ? <><b>No live chats</b><span>Launch the agents and their chats appear here.</span></> : <><b>No live terminals</b><span>Launch the agents and their terminals appear here.</span></>}</div>
               ) : (
                 <div ref={gridRef} className="ssv-terminals-grid" data-count={Math.min(tiles.length, 12)} data-paged={paged || undefined}
                   style={{ '--ssv-cols': gridLayout.cols, ...(paged ? { '--ssv-page-row': `${gridLayout.pageRow}px` } : {}) } as React.CSSProperties}>
@@ -792,7 +798,7 @@ export const SwarmView: React.FC<SwarmViewProps> = ({ swarm, isActive }) => {
                   )}
                 </div>
               </div>
-              <SwarmBoard swarm={swarm} selectedId={selectedId} onSelect={select} zoom={zoom} pan={pan} settling={camera.settling} onSettled={camera.settled} onPan={camera.panTo} onReveal={camera.reveal} compact={compact} layout={layout} onTileHeights={onTileHeights} boardRef={boardRef} onViewTerminal={(id) => viewTerminal(id)} onOpenGit={() => setPanel('git')} onOpenMessage={(id) => { setPanel('messages'); setFocusMsg(undefined); setTimeout(() => setFocusMsg(id), 0); }} celebrate={celebrate} covered={behindCover} />
+              <SwarmBoard swarm={swarm} selectedId={selectedId} onSelect={select} zoom={zoom} pan={pan} settling={camera.settling} onSettled={camera.settled} onPan={camera.panTo} onReveal={camera.reveal} compact={compact} layout={layout} onTileHeights={onTileHeights} boardRef={boardRef} asChats={asChats} onViewTerminal={(id) => viewTerminal(id)} onOpenGit={() => setPanel('git')} onOpenMessage={(id) => { setPanel('messages'); setFocusMsg(undefined); setTimeout(() => setFocusMsg(id), 0); }} celebrate={celebrate} covered={behindCover} />
               {completedAt !== null && swarm.status === 'completed' && (lastGoal?.timestamp ?? 0) <= (swarm.completedAt ?? completedAt) && <DebriefCard swarm={swarm} completedAt={completedAt} onViewTerminals={() => setTerminals(true)} onStopAll={() => void swarmController.stopAll(ws, { mode: 'graceful', haltWorkspace: true, activityText: 'You stopped this agent', reason: 'stop-all' }).catch(error => console.warn('[swarm] stop did not finish', error))} onFocusBar={focusBar} onOpenPlan={() => setPanel('plan')} onDismiss={() => setCompletedAt(null)} covered={behindCover} />}
               {help && (
                 <div className="ssv-keys" onClick={() => setHelp(false)}>

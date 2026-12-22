@@ -253,11 +253,13 @@ export interface SwarmRecord {
   projectId?: string | null;
   lazyWorkers?: boolean;
   ownBranches?: boolean;
+  agentView?: SwarmAgentView;
   checkCommand?: string;
   merges?: SwarmMerge[];
 }
 
 export type SwarmApprovalMode = 'edits' | 'auto';
+export type SwarmAgentView = 'terminal' | 'chat';
 
 export interface SwarmAgentConfig {
   accountScope?: string;
@@ -288,6 +290,7 @@ export interface SwarmCreateRequest {
   selectedSkills: string[];
   customSkills?: SwarmSkill[];
   skillOverrides?: Record<string, string>;
+  agentView?: SwarmAgentView;
 }
 
 export const OPERATOR_LABEL = '@operator';

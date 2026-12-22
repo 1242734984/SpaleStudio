@@ -80,7 +80,7 @@ export function changedLines(items: readonly ChatItem[]): { added: number; remov
 }
 
 /** What a working agent does at this moment, for the bar over the message box. */
-export function doingNow(items: readonly ChatItem[], status: ChatThreadStatus): string {
+export function doingNow(items: readonly ChatItem[], status: ChatThreadStatus, doing?: string): string {
   if (status === 'waiting') return tr('Waiting for your answer');
   const last = items[items.length - 1];
   if (last && (last.kind === 'tool' || last.kind === 'command') && stillRuns(last)) {
@@ -89,5 +89,5 @@ export function doingNow(items: readonly ChatItem[], status: ChatThreadStatus): 
   }
   if (last?.kind === 'reasoning' && last.streaming) return tr('Thinking');
   if (last?.kind === 'assistant' && last.streaming && last.text) return tr('Writing the answer');
-  return tr('Working');
+  return doing || tr('Working');
 }

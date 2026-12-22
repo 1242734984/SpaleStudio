@@ -10,7 +10,7 @@ import { stepStage, useStageStore } from '../../stores/stage-store';
 import { Check, ChevronDown, ChevronRight, FolderOpen, Plus, X } from 'lucide-react';
 import { getAgentCli } from '../../../shared/agent-clis';
 import { cliDisplayName, useCliNames } from '../../lib/cli-names';
-import type { SwarmAgentConfig, SwarmCreateRequest, SwarmKnowledgeFile, SwarmRole } from '../../lib/swarm/types';
+import type { SwarmAgentConfig, SwarmAgentView, SwarmCreateRequest, SwarmKnowledgeFile, SwarmRole } from '../../lib/swarm/types';
 import { initialWorkers } from '../../lib/swarm/resource-scheduling';
 import { useResourceStore } from '../../stores/resource-store';
 import { ROLE_LABEL, SWARM_ROLES, isPairRoster } from '../../lib/swarm/types';
@@ -36,6 +36,7 @@ import { useSwarmStore } from '../../stores/swarm-store';
 import { entityNameError, freeEntityName } from '../../../shared/entity-names';
 import { NameTaken } from '../common/NameTaken';
 import { rememberSpaceFolder } from '../../lib/recent-space-folders';
+import { rememberedSwarmAgentView, rememberSwarmAgentView } from '../../lib/swarm/agent-view';
 
 interface SwarmWizardDraft {
   step: Step;
@@ -51,6 +52,7 @@ interface SwarmWizardDraft {
   skillOverrides: Record<string, string>;
   preset: string | null;
   expanded?: number | null;
+  agentView?: SwarmAgentView;
   parked?: boolean;
 }
 const SWARM_DRAFT_V = 1;
@@ -408,6 +410,8 @@ export const SwarmWizard: React.FC<SwarmWizardProps> = ({ onCreateSwarm, onCance
   const [customSkills, setCustomSkills] = useState<SwarmSkill[]>(draft?.customSkills ?? []);
   const [skillOverrides, setSkillOverrides] = useState<Record<string, string>>(draft?.skillOverrides ?? {});
   const [composing, setComposing] = useState<SwarmSkillCategory | null>(null);
+  const [agentView, setAgentView] = useState<SwarmAgentView>(() => draft?.agentView ?? rememberedSwarmAgentView());
+  const pickAgentView = (view: SwarmAgentView) => { rememberSwarmAgentView(view); setAgentView(view); };
   const [expanded, setExpanded] = useState<number | null>(draft?.expanded ?? null);
   const preset = useMemo(() => presetOf(slots.map((s) => s.role))?.id ?? null, [slots]);
   const [home, setHome] = useState('');
@@ -456,12 +460,12 @@ export const SwarmWizard: React.FC<SwarmWizardProps> = ({ onCreateSwarm, onCance
     if (draftIsMeaningful(d)) setDraftPinned(!saveSwarmDraft(draftKey, SWARM_DRAFT_V, draftProjectId, d));
     else clearSwarmDraft(draftKey, draftProjectId);
   };
-  latest.current = { step, fromChooser, name, goal, root, folderSelected, slots, files, skills, customSkills, skillOverrides, preset, expanded };
+  latest.current = { step, fromChooser, name, goal, root, folderSelected, slots, files, skills, customSkills, skillOverrides, preset, expanded, agentView };
   useEffect(() => {
     const d = latest.current!;
     const t = setTimeout(() => writeDraft(d), 250);
     return () => clearTimeout(t);
-  }, [step, fromChooser, name, goal, root, folderSelected, slots, files, skills, customSkills, skillOverrides, preset, expanded]);
+  }, [step, fromChooser, name, goal, root, folderSelected, slots, files, skills, customSkills, skillOverrides, preset, expanded, agentView]);
   useEffect(() => {
     const write = () => { if (latest.current) writeDraft(latest.current); };
     const unregister = registerSwarmDraftWriter(write);
@@ -677,6 +681,7 @@ export const SwarmWizard: React.FC<SwarmWizardProps> = ({ onCreateSwarm, onCance
         selectedSkills: skills,
         customSkills: customSkills.length > 0 ? customSkills : undefined,
         skillOverrides: Object.keys(skillOverrides).length > 0 ? skillOverrides : undefined,
+        agentView,
       });
       spent.current = true;
       rememberSpaceFolder(root.trim());
@@ -821,6 +826,17 @@ export const SwarmWizard: React.FC<SwarmWizardProps> = ({ onCreateSwarm, onCance
                 {mode === 'custom' && <div className="ssw-muted">Some agents have custom auto-approve settings. Expand individual agents to adjust them.</div>}
               </section>
               <section className="ssw-block">
+                <label className="ssw-label">Agents open as</label>
+                <div className="ssw-modes">
+                  <button type="button" className={`ssw-mode${agentView === 'chat' ? '' : ' is-on'}`} aria-pressed={agentView !== 'chat'} onClick={() => pickAgentView('terminal')}>
+                    <b>Terminal</b><span>Each agent shows its own terminal.</span>
+                  </button>
+                  <button type="button" className={`ssw-mode${agentView === 'chat' ? ' is-on' : ''}`} aria-pressed={agentView === 'chat'} onClick={() => pickAgentView('chat')}>
+                    <b>Chat</b><span>The whole swarm as chats. Any agent switches to its terminal from its header.</span>
+                  </button>
+                </div>
+              </section>
+              <section className="ssw-block">
                 <label className="ssw-label">Agents run on <span>CLI, model and effort</span></label>
                 <TeamSetup agents={slots}
                   onCli={(id) => { if (slots.some((s) => s.agentType !== id)) cliForAll(id); }}
@@ -940,6 +956,7 @@ export const SwarmWizard: React.FC<SwarmWizardProps> = ({ onCreateSwarm, onCance
                   { k: 'Folder', v: shortPath(root, home) },
                   { k: 'Roster', v: `${slots.length} agent${slots.length === 1 ? '' : 's'}: ${SWARM_ROLES.filter((r) => roleCounts[r]).map((r) => `${roleCounts[r]} ${ROLE_LABEL[r].toLowerCase()}${(roleCounts[r] ?? 0) > 1 ? 's' : ''}`).join(' · ')}` },
                   { k: 'Mode', v: mode === 'safe' ? 'Safe: agents ask before privileged actions' : mode === 'skip-permissions' ? 'Skip Permissions: approval bypass' : 'Custom: mixed per agent' },
+                  { k: 'View', v: agentView === 'chat' ? 'Every agent as a chat' : 'Every agent as its terminal' },
                   { k: 'Start', v: initialWorkers(slots).length < slots.length ? 'Start the planning agents first; assigned workers queue for safe resource slots' : 'Agents queue automatically for safe resource slots' },
                   { k: 'Rules', v: skills.length > 0 ? resolveSkills(selection).map((s) => s.title).join(' · ') : 'None: the plain brief' },
                   { k: 'Context', v: files.length > 0 ? `${files.length} file${files.length === 1 ? '' : 's'}` : 'None' },

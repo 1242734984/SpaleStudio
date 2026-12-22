@@ -4,7 +4,7 @@ import type { TerminalSession } from '../../../shared/types';
 import type { ChatPendingSend } from '../../stores/chat-store';
 import { AGENT_CLI_BY_ID } from '../../../shared/agent-clis';
 import { terminalArchiveId } from '../../lib/terminal-io';
-import { seedTileConversation, settingPrompt, subscribeTileConversations, tileConversation, tileTurnRunning, watchTileConversations } from '../../lib/tile-conversation';
+import { seedTileConversation, settingPrompt, subscribeTileConversations, tileConversation, tileTurnEndedAt, tileTurnRunning, watchTileConversations } from '../../lib/tile-conversation';
 import { EARLIER_ID, modelInUse, tileChatItems, type HistoryMessage } from './tile-chat-items';
 import { READS_HISTORY, useTileHandoff } from './tile-handoff';
 import { swarmAgentIn, TileModelChips, tileModelAgent, tileProvider, tileSlashRows, useTileModel } from './tile-model';
@@ -29,7 +29,8 @@ import { bringPast, followPast } from '../../lib/ssh-conversation';
 import { useSshLaunchStore } from '../../lib/ssh-launch';
 import { useTerminalRemoteStore } from '../../stores/terminal-remote-store';
 import { useAgentLaunch } from '../../lib/agent-launch';
-import { useAgentScreen } from '../../lib/agent-screen';
+import { followAgentScreen } from '../../lib/agent-screen';
+import { useLiveWork } from './use-live-work';
 import { slashCommandName } from '../../../shared/cli-slash-commands';
 import { slashShowsTerminal, useSlashRows, type SlashAgent } from '../../lib/cli-slash-commands';
 import { useSlashMenu } from '../chat/slash-menu';
@@ -41,9 +42,12 @@ import '../chat/chat-pane.css';
 
 const UNREADABLE = /not supported|unsupported|unknown provider|no reader/i;
 const turnedDown = new Set<string>();
-const KEEP_MESSAGES = 600;
+const KEEP_MESSAGES = 800;
 const FIRST_LOAD_PAGES = 80;
-const RUNNING_POLL_MS = 2_000;
+const RUNNING_POLL_MS = 1_000;
+const QUIET_POLL_MS = 5_000;
+const TURN_CHANGE_READS_MS = [0, 700, 2_500];
+const TAKEN_UP_MS = 10_000;
 const FIRST_SYNC_MS = [0, 250, 500, 750, 1000, 1500, 2000, 3000, 4000, 5000, 6000];
 
 const TileThreadView = React.lazy(() => import('./TileThreadView').then(module => ({ default: module.TileThreadView })));
@@ -72,6 +76,8 @@ export const TileChat: React.FC<TileChatProps> = ({ session, visible, asking, on
     () => tileConversation(session.id, archive, provider), () => tileConversation(session.id, archive, provider));
   const turnRunning = useSyncExternalStore(subscribeTileConversations,
     () => tileTurnRunning(session.id, archive, provider), () => tileTurnRunning(session.id, archive, provider));
+  const turnEndedAt = useSyncExternalStore(subscribeTileConversations,
+    () => tileTurnEndedAt(session.id, archive, provider), () => tileTurnEndedAt(session.id, archive, provider));
   const [messages, setMessages] = useState<HistoryMessage[]>([]);
   const [refused, setRefused] = useState(() => turnedDown.has(provider));
   const reported = !!remoteEntry || !READS_HISTORY.has(provider) || refused;
@@ -123,7 +129,7 @@ export const TileChat: React.FC<TileChatProps> = ({ session, visible, asking, on
       let next = fromStart ? undefined : cursor.current;
       const fresh: HistoryMessage[] = [];
       for (let page = 0; page < (fromStart ? FIRST_LOAD_PAGES : 8); page++) {
-        const result = await window.spalestudio.providerHistoryRead({ provider, id: nativeId, ...(next ? { cursor: next } : {}) });
+        const result = await window.spalestudio.providerHistoryRead({ provider, id: nativeId, live: true, ...(next ? { cursor: next } : {}) });
         fresh.push(...(result.messages ?? []));
         if (result.nextCursor) next = result.nextCursor;
         if (!result.more) break;
@@ -197,11 +203,23 @@ export const TileChat: React.FC<TileChatProps> = ({ session, visible, asking, on
   }, [session.id, archive, provider]);
 
   const busy = session.isActive !== false && (running || turnRunning);
+  const reads = !reported && session.isActive !== false;
+  const hurried = busy || !!pending;
   useEffect(() => {
-    if (!visible || !(busy || pending)) return undefined;
-    const timer = setInterval(() => { void latest.current(); }, RUNNING_POLL_MS);
+    if (!visible || !reads) return undefined;
+    const timer = setInterval(() => { if (synced.current || hurried) void latest.current(); }, hurried ? RUNNING_POLL_MS : QUIET_POLL_MS);
     return () => clearInterval(timer);
-  }, [visible, busy, pending]);
+  }, [visible, reads, hurried]);
+  useEffect(() => { if (turnEndedAt) setRunning(false); }, [turnEndedAt]);
+  const turnWas = useRef(turnRunning);
+  useEffect(() => {
+    if (turnWas.current === turnRunning) return undefined;
+    turnWas.current = turnRunning;
+    if (!shown.current) return undefined;
+    const timers = TURN_CHANGE_READS_MS.map(wait => setTimeout(() => { if (synced.current) void latest.current(); else latestStart.current(); }, wait));
+    return () => { for (const timer of timers) clearTimeout(timer); };
+  }, [turnRunning]);
+  useEffect(() => (visible ? followAgentScreen(session.id) : undefined), [visible, session.id]);
   useEffect(() => {
     if (!visible) { stopFirstSync(); return; }
     if (reading.current) return;
@@ -242,6 +260,8 @@ export const TileChat: React.FC<TileChatProps> = ({ session, visible, asking, on
   } : undefined, [pending]);
 
   const [sending, setSending] = useState(false);
+  const takenUp = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => { if (takenUp.current) clearTimeout(takenUp.current); }, []);
   const away = !!remoteEntry || !!remoteCli;
   const launch = useAgentLaunch(session.id, away);
   // An answer given before the agent's process now running started was another run's (`started`, this computer's clock).
@@ -269,6 +289,8 @@ export const TileChat: React.FC<TileChatProps> = ({ session, visible, asking, on
     if (!alive.current || command) return;
     setPending(current => current && current.text === text ? { ...current, at: Date.now(), sent: true } : current);
     setRunning(true);
+    if (takenUp.current) clearTimeout(takenUp.current);
+    takenUp.current = setTimeout(() => { if (alive.current && !tileTurnRunning(session.id, archive, provider)) setRunning(false); }, TAKEN_UP_MS);
     if (!synced.current) latestStart.current();
   };
   const heldKey = `tile:${session.id}`;
@@ -294,8 +316,8 @@ export const TileChat: React.FC<TileChatProps> = ({ session, visible, asking, on
     }
   };
 
-  const screenWork = useAgentScreen(session.id)?.work;
   const status = asking ? 'waiting' : busy ? 'running' : 'idle';
+  const { items: liveItems, work: screenWork } = useLiveWork(session.id, items, status);
   const empty = !items.length && !pendingRow;
 
   const [threadsOpen, setThreadsOpen] = useState(false);
@@ -334,7 +356,7 @@ export const TileChat: React.FC<TileChatProps> = ({ session, visible, asking, on
                 <button type="button" className="tile-chat-terminal" onClick={onShowTerminal}><SquareTerminal size={13} aria-hidden="true" /> Show terminal</button>
               </div>
             </div>
-            : <ChatTranscript items={items} status={status} onApprove={() => {}} bottomInset={12} work={screenWork} onInterrupt={onInterrupt} />}
+            : <ChatTranscript items={liveItems} status={status} onApprove={() => {}} bottomInset={12} work={screenWork} onInterrupt={onInterrupt} />}
           <div className="chat-thread-layout__composer">
             {asking && <TileAsk sessionId={session.id} who={who} onShowTerminal={onShowTerminal} />}
             {sendError && <div className="chat-inline-error" role="alert">
@@ -379,7 +401,7 @@ export const TileChat: React.FC<TileChatProps> = ({ session, visible, asking, on
             <p>{readError && !/not found/i.test(readError) ? `The conversation could not be read: ${readError}` : 'The same agent as in the terminal. Nothing here is saved as a chat.'}</p>
             <button type="button" className="tile-chat-terminal" onClick={onShowTerminal}><SquareTerminal size={13} aria-hidden="true" /> Show terminal</button>
           </div>
-          : <ChatTranscript items={items} pending={pendingRow} status={status} onApprove={() => {}} bottomInset={12} receipts="taken" work={screenWork} onInterrupt={onInterrupt} />}
+          : <ChatTranscript items={liveItems} pending={pendingRow} status={status} onApprove={() => {}} bottomInset={12} receipts="taken" work={screenWork} onInterrupt={onInterrupt} />}
         <div className="chat-thread-layout__composer">
           {asking && <TileAsk sessionId={session.id} who={session.name || providerName} onShowTerminal={onShowTerminal} />}
           {sendError && <div className="chat-inline-error" role="alert">

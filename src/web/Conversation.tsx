@@ -6,6 +6,7 @@ import type { ChatPendingSend } from '../renderer/stores/chat-store';
 import { agentDisplayName } from '../shared/agent-clis';
 import { ChatTranscript } from '../renderer/components/chat/ChatTranscript';
 import { ChatComposer } from '../renderer/components/terminal/chat-composer';
+import { withLiveItems } from '../renderer/components/terminal/tile-live';
 import { HeldMessages } from '../renderer/components/chat/HeldMessages';
 import { PromptAnswers } from '../renderer/components/notifications/PromptAnswers';
 import { TileModelChips, tileSlashRows } from '../renderer/components/terminal/tile-model-chips';
@@ -70,6 +71,8 @@ export const Conversation: React.FC<{ session: RemoteSession; onShowTerminal: ()
   const asking = session.state === 'asking';
   const ended = session.state === 'ended';
   const items = useMemo(() => chatItemsOf(transcript?.items ?? []), [transcript]);
+  const live = busy ? session.live : undefined;
+  const liveItems = useMemo(() => withLiveItems(items, busy, live, live), [items, busy, live]);
 
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -155,7 +158,7 @@ export const Conversation: React.FC<{ session: RemoteSession; onShowTerminal: ()
                 : 'The same agent as in the terminal. Nothing here is saved as a chat.'}</p>
             <button type="button" className="tile-chat-terminal" onClick={onShowTerminal}><SquareTerminal size={13} aria-hidden="true" /> Show terminal</button>
           </div>
-          : <ChatTranscript items={items} pending={pendingRow} status={chatStatus(session.state)} onApprove={() => {}} bottomInset={12} receipts={screenOnly ? undefined : 'taken'} onInterrupt={busy ? interrupt : undefined} />}
+          : <ChatTranscript items={liveItems} pending={pendingRow} status={chatStatus(session.state)} work={live} onApprove={() => {}} bottomInset={12} receipts={screenOnly ? undefined : 'taken'} onInterrupt={busy ? interrupt : undefined} />}
         <div className="chat-thread-layout__composer">
           {showAsk && <WebAsk session={session} who={who} prompt={prompt} onShowTerminal={onShowTerminal} onSent={() => setAnswered({ key: askedKey, at: Date.now() })} />}
           {sendError && <div className="chat-inline-error" role="alert">

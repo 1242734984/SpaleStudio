@@ -109,13 +109,16 @@ pub fn status(cli: &str) -> Value {
     status_at(&crate::core::user_data_path().join("tools").join("codex-updates"), updater_is_running)
 }
 
-pub fn prepare(cli: &str) -> Value {
+pub fn prepare(cli: &str) -> Value { prepared(cli, "prepare") }
+pub fn update(cli: &str) -> Value { prepared(cli, "update") }
+
+fn prepared(cli: &str, mode: &str) -> Value {
     let Some(found) = crate::toolchain::locate_cli(cli).or_else(|| locate_for_inspection(cli)) else { return json!({"error":"not-found","agent":cli}); };
     if cli != "codex" || crate::toolchain::locate_cli("node").is_none() { return resolution(&found); }
-    match run("prepare", &found) {
+    match run(mode, &found) {
         Ok(mut value) if value["error"].is_string() => { value["agent"] = json!(cli); value }
         Ok(value) => match value["path"].as_str().map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file()) {
-            Some(path) => { let mut result = resolution(&path); result["managedUpdates"] = json!(true); result["version"] = value["version"].clone(); result["warning"] = value["warning"].clone(); result }
+            Some(path) => { let mut result = resolution(&path); result["managedUpdates"] = json!(true); result["version"] = value["version"].clone(); result["updated"] = value["updated"].clone(); result["warning"] = value["warning"].clone(); result }
             None => json!({"error":"Codex update did not return an installed launcher","errorCode":"update-failed","agent":cli}),
         },
         Err(error) => json!({"error":error,"errorCode":"update-failed","agent":cli}),

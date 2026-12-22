@@ -8,7 +8,7 @@ import { ContextMenu, type ContextMenuItem } from '../common/ContextMenu';
 import { ChatSurfaces } from '../chat/ChatSurfaces';
 import { OpenMark, openMarkKind } from '../layout/open-marks';
 import { terminalArchiveId } from '../../lib/terminal-io';
-import { subscribeTileConversations, tileTurnRunning, watchTileConversations } from '../../lib/tile-conversation';
+import { subscribeTileConversations, tileTurnRunning, tileTurnWaiting, watchTileConversations } from '../../lib/tile-conversation';
 import { motionIsReduced } from '../../lib/workspace-close-motion';
 import { justGathered } from '../../lib/chat-deck-motion';
 import { canChat, deckMembers, shownTab } from '../../lib/chat-deck-model';
@@ -32,9 +32,9 @@ const STATE_WORD: Record<Exclude<TabState, null>, string> = { asking: 'waiting f
 
 const archiveOf = (session: TerminalSession): string | undefined => terminalArchiveId(session.id) ?? session.archiveId;
 
-function useWorking(members: readonly TerminalSession[]): ReadonlySet<string> {
+function useTurns(members: readonly TerminalSession[], holds: typeof tileTurnRunning): ReadonlySet<string> {
   useEffect(() => { watchTileConversations(); }, []);
-  const read = () => members.filter((m) => m.isActive !== false && tileTurnRunning(m.id, archiveOf(m), m.cliId ?? 'claude')).map((m) => m.id).join('\n');
+  const read = () => members.filter((m) => m.isActive !== false && holds(m.id, archiveOf(m), m.cliId ?? 'claude')).map((m) => m.id).join('\n');
   const snapshot = useSyncExternalStore(subscribeTileConversations, read, read);
   return useMemo(() => new Set(snapshot ? snapshot.split('\n') : []), [snapshot]);
 }
@@ -67,8 +67,9 @@ export const ChatDeck: React.FC<{ onRequestNewTerminal: () => void }> = ({ onReq
     if (activeId && idsNow.current.includes(activeId)) useGroupChat.getState().show(scope, false);
   }, [activeId, scope]);
 
-  const working = useWorking(members);
-  const asking = useMemo(() => new Set(notifications.filter((n) => n.sessionId && n.prompt).map((n) => n.sessionId!)), [notifications]);
+  const working = useTurns(members, tileTurnRunning);
+  const waiting = useTurns(members, tileTurnWaiting);
+  const asking = useMemo(() => new Set([...waiting, ...notifications.filter((n) => n.sessionId && n.prompt).map((n) => n.sessionId!)]), [notifications, waiting]);
   const [done, setDone] = useState<ReadonlySet<string>>(() => new Set());
   const wasWorking = useRef<ReadonlySet<string>>(working);
   useEffect(() => {

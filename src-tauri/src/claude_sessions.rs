@@ -12,6 +12,9 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Running { pub native: String, pub cwd: String }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Turn { pub native: String, pub state: &'static str, pub at: i64 }
+
 const MAX_BYTES: u64 = 64 * 1024;
 
 fn text(value: &serde_json::Value) -> Option<String> {
@@ -36,18 +39,40 @@ pub fn config_dir(env: &[(String, String)]) -> Option<PathBuf> {
 /// such file (an older version, or not started yet), when the file is about another process, or when it is not an
 /// interactive session.
 pub fn running_at(dir: &Path, pid: u32, generation: u64) -> Option<Running> {
+    let doc = session_of(dir, pid, generation)?;
+    let native = native_of(&doc)?;
+    let cwd = doc["cwd"].as_str()?;
+    if cwd.is_empty() || cwd.len() > 32768 || cwd.chars().any(char::is_control) || !Path::new(cwd).is_absolute() { return None; }
+    Some(Running { native, cwd: cwd.into() })
+}
+
+pub fn turn_at(dir: &Path, pid: u32, generation: u64) -> Option<Turn> {
+    let doc = session_of(dir, pid, generation)?;
+    let native = native_of(&doc)?;
+    let state = match doc["status"].as_str()? {
+        "busy" => "working",
+        "waiting" => "waiting",
+        "idle" => "idle",
+        _ => return None,
+    };
+    let at = doc["statusUpdatedAt"].as_i64().filter(|at| *at > 0)?;
+    Some(Turn { native, state, at })
+}
+
+fn session_of(dir: &Path, pid: u32, generation: u64) -> Option<serde_json::Value> {
     let path = dir.join("sessions").join(format!("{pid}.json"));
     let meta = std::fs::symlink_metadata(&path).ok()?;
     if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_BYTES { return None; }
     let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
     if text(&doc["pid"])? != pid.to_string() || text(&doc["procStart"])? != generation.to_string() { return None; }
     if doc["kind"].as_str().is_some_and(|kind| kind != "interactive") { return None; }
+    Some(doc)
+}
+
+fn native_of(doc: &serde_json::Value) -> Option<String> {
     let native = doc["sessionId"].as_str()?;
-    if native.is_empty() || native.len() > 128
-        || !native.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')) { return None; }
-    let cwd = doc["cwd"].as_str()?;
-    if cwd.is_empty() || cwd.len() > 32768 || cwd.chars().any(char::is_control) || !Path::new(cwd).is_absolute() { return None; }
-    Some(Running { native: native.into(), cwd: cwd.into() })
+    (!native.is_empty() && native.len() <= 128
+        && native.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))).then(|| native.to_string())
 }
 
 #[cfg(test)]
@@ -101,6 +126,24 @@ mod tests {
         assert_eq!(running_at(&f.0, 5, 7), None, "a file caught half written is read again later");
         std::fs::write(f.0.join("sessions").join("6.json"), vec![b' '; MAX_BYTES as usize + 1]).unwrap();
         assert_eq!(running_at(&f.0, 6, 7), None);
+    }
+
+    #[test]
+    fn tells_whether_the_process_works_waits_or_is_idle() {
+        let f = Fixture::new();
+        let cwd = Fixture::cwd();
+        let write = |pid: u32, status: serde_json::Value, at: serde_json::Value| f.write(pid, json!({"pid":pid,"sessionId":ID,"cwd":cwd,"procStart":"9",
+            "kind":"interactive","status":status,"statusUpdatedAt":at}));
+        for (pid, said, state) in [(1, "busy", "working"), (2, "waiting", "waiting"), (3, "idle", "idle")] {
+            write(pid, json!(said), json!(1797947343940i64));
+            assert_eq!(turn_at(&f.0, pid, 9), Some(Turn { native: ID.into(), state, at: 1797947343940 }));
+        }
+        assert_eq!(turn_at(&f.0, 1, 10), None, "another program under the same pid");
+        write(4, json!("dreaming"), json!(1797947343940i64));
+        assert_eq!(turn_at(&f.0, 4, 9), None, "a state not known here says nothing");
+        write(5, serde_json::Value::Null, serde_json::Value::Null);
+        assert_eq!(turn_at(&f.0, 5, 9), None, "a version that writes no state");
+        assert!(running_at(&f.0, 5, 9).is_some());
     }
 
     #[test]

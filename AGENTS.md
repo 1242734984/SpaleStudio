@@ -39,6 +39,11 @@ How to follow it:
    another are one line that opens (its words in `chat/tool-runs.ts`), what the agent does now stands in a bar over the
    message box with the time, the tokens and Interrupt, and a message of the person says how far it got
    (`chat/MessageState.tsx`). SPX, the phone app, draws the same: keep the two alike.
+   Whether an agent works, waits or is idle, and what it does now, never depends on hooks alone: they can be off.
+   `lib/agent-turns.ts` takes it from the CLI itself (Claude Code's session file, the state Codex and OpenCode send
+   the terminal) or from the screen, and `terminal/use-live-work.ts` gives a chat the thinking, the words and the
+   tool that its conversation file does not hold yet. The bar is `chat/WorkBar.tsx`, in the group room too.
+   A Swarm keeps whether its agents show as terminals or as chats (`lib/swarm/agent-view.ts`).
 2. If one place is left out, say so plainly in the final message, with the reason. Leaving it unsaid is the
    mistake this rule exists for.
 

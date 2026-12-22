@@ -52,6 +52,7 @@ const {useTerminalStore}=await import('/stores/terminal-store.ts');f.store=useTe
 f.turns=await import('/lib/tile-conversation.ts');
 f.lib=await import('/lib/chat-deck.ts');
 f.group=await import('/lib/group-chat.ts');
+f.screens=(await import('/lib/agent-screen.ts')).useAgentScreenStore;
 const {ChatDeck}=await import('/components/terminal/ChatDeck.tsx');
 const {TerminalPanel}=await import('/components/terminal/TerminalPanel.tsx');
 const cli={a:'claude',b:'claude',c:'codex',d:'opencode'};
@@ -185,7 +186,18 @@ async function main() {
   await until('(__fixture.sent.b||[]).length===1', 'the message reached Rey');
   await check('the message goes to the tagged agent alone, through its own tile, opening with its own name in the room',
     '(()=>{const t=__fixture.sent.b[0];return (Object.keys(__fixture.sent).join()==="b"&&/^\\[Group chat\\. Your name here is Rey\\. Also in the room: Luna \\(.+\\), Iris \\(.+\\), Nova \\(.+\\)\\. This message is for you\\. Ref g-[a-z2-9]{6}\\]\\n@Rey wire the header button$/.test(t))||t})()');
-  await check('the stream shows what was said, to whom, and that its agent is answering', '__fixture.yous()==="to Rey"&&__fixture.answers()==="Rey:working"&&/is answering/.test(__fixture.last("Rey").textContent)&&__fixture.input().value===""');
+  await check('the stream shows what was said, to whom, and that its agent is answering', '__fixture.yous()==="to Rey"&&__fixture.answers()==="Rey:working"&&__fixture.last("Rey").querySelector(".chat-working-row b")?.textContent==="Working"&&!!__fixture.last("Rey").querySelector(".chat-working-row__time")&&__fixture.input().value===""');
+  await run('__fixture.history["conv-b"].push({id:"call-1",role:"tool",text:"Tool: Bash\\n{\\"command\\":\\"npm run build\\"}",callId:"b1",started:true})');
+  await until('/npm run build/i.test(__fixture.last("Rey").querySelector(".chat-working-row b")?.textContent??"")', 'the room names the tool its agent runs');
+  await run('__fixture.history["conv-b"].push({id:"call-1r",role:"tool",text:"built",callId:"b1"})');
+  await until('__fixture.last("Rey").querySelector(".chat-working-row b")?.textContent==="Working"', 'the tool ended');
+  await run('__fixture.screens.setState({byId:{...__fixture.screens.getState().byId,b:{work:{since:Date.now()-4000,tokens:"188",thinking:true},live:{}}}})');
+  await until('__fixture.last("Rey").querySelector(".chat-working-row b")?.textContent==="Thinking"&&/188 tokens/.test(__fixture.last("Rey").querySelector(".chat-working-row small").textContent)', 'the room says it thinks');
+  await run('__fixture.screens.setState({byId:{...__fixture.screens.getState().byId,b:{work:{since:Date.now()-4000,tokens:"210",writing:true},live:{said:"I look at the header first."}}}})');
+  await until('/I look at the header first/.test(__fixture.last("Rey").querySelector(".grp-said")?.textContent??"")&&__fixture.last("Rey").querySelector(".chat-working-row b")?.textContent==="Writing the answer"', 'what it says stands there while it says it');
+  await screenshot('room-working');
+  await run('__fixture.screens.setState({byId:{}})');
+  await check('the room shows what its agent does as SpaleChat does: the tool, the thinking, the clock and the words', '__fixture.answers()==="Rey:working"');
   await check('the Group tab says the room is waiting on an answer', 'document.querySelector("[data-deck-room]").classList.contains("is-working")');
   await run('__fixture.answer("b","On it.\\n\\n**Done**: the header button is wired.")');
   await until('__fixture.answers()==="Rey:done"', 'Rey answered');

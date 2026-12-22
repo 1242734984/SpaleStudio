@@ -3,7 +3,8 @@ import { ArrowUp, Check, ChevronDown, Loader2, Lock, Square } from 'lucide-react
 import { Popover } from '../common/Popover';
 
 
-export interface ChipRow { id: string; title: string; detail?: string; badge?: string; disabled?: boolean; ruleBefore?: boolean; }
+export interface ChipRow { id: string; title: string; detail?: string; badge?: string; disabled?: boolean; ruleBefore?: boolean;
+  act?: { label: string; run: () => void; closes?: boolean }; beside?: React.ReactNode; below?: React.ReactNode; }
 
 export interface ChipSelectProps {
   label: string;
@@ -17,11 +18,12 @@ export interface ChipSelectProps {
   panelTitle?: string;
   panelDetail?: string;
   help?: string;
+  foot?: { label: string; icon?: React.ReactNode; run: () => void };
 }
 
 const FILTER_FROM_ROWS = 8;
 
-export const ChipSelect: React.FC<ChipSelectProps> = ({ label, value, rows, onSelect, disabled, locked, icon, triggerLabel, panelTitle, panelDetail, help }) => {
+export const ChipSelect: React.FC<ChipSelectProps> = ({ label, value, rows, onSelect, disabled, locked, icon, triggerLabel, panelTitle, panelDetail, help, foot }) => {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState('');
   const [marked, setMarked] = useState('');
@@ -50,7 +52,12 @@ export const ChipSelect: React.FC<ChipSelectProps> = ({ label, value, rows, onSe
   useEffect(() => {
     if (open && active !== null) list.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [open, active]);
-  const pick = (id: string) => { onSelect(id); close(); };
+  const pick = (id: string) => {
+    const act = rows.find(row => row.id === id)?.act;
+    if (!act) { onSelect(id); close(); return; }
+    if (act.closes) close();
+    act.run();
+  };
   const onKey = (event: React.KeyboardEvent<HTMLElement>) => {
     const typing = event.currentTarget instanceof HTMLInputElement;
     if (!open) {
@@ -93,15 +100,18 @@ export const ChipSelect: React.FC<ChipSelectProps> = ({ label, value, rows, onSe
         {wanted && !shown.length && <p className="asg-menu-empty">No matches</p>}
         {shown.map(row => <React.Fragment key={row.id}>
           {row.ruleBefore && !wanted && <span className="asg-menu-rule" aria-hidden="true" />}
-          <button type="button" role="option" id={optionId(row.id)} tabIndex={-1} aria-selected={row.id === value} aria-disabled={row.disabled || undefined} className="asg-menu-row" disabled={row.disabled}
+          <div className="asg-menu-item"><button type="button" role="option" id={optionId(row.id)} tabIndex={-1} aria-selected={row.id === value} aria-disabled={row.disabled || undefined} className="asg-menu-row" disabled={row.disabled}
             data-active={row.id === active || undefined} onMouseMove={() => { if (!row.disabled && row.id !== active) setMarked(row.id); }}
             onMouseDown={event => event.preventDefault()} onClick={() => pick(row.id)}>
             <span className="asg-menu-row-text"><span className="asg-menu-row-title">{row.title}</span>{row.detail && <span className="asg-menu-row-detail">{row.detail}</span>}</span>
             {row.badge && <span className="asg-menu-row-badge">{row.badge}</span>}
-            <span className="asg-menu-row-check">{row.id === value && <Check size={13} strokeWidth={3} aria-hidden="true" />}</span>
-          </button>
+            {row.act ? <span className="asg-menu-row-action">{row.act.label}</span>
+              : <span className="asg-menu-row-check">{row.id === value && <Check size={13} strokeWidth={3} aria-hidden="true" />}</span>}
+          </button>{row.beside}</div>
+          {row.below}
         </React.Fragment>)}
       </div>
+      {foot && <button type="button" className="asg-menu-foot" onMouseDown={event => event.preventDefault()} onClick={() => { close(); foot.run(); }}>{foot.icon}{foot.label}</button>}
     </Popover>}
   </>;
 };

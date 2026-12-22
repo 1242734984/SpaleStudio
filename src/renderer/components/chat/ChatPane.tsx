@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Bot, CircleAlert, FolderOpen, Hammer, ListChecks, Paperclip, PencilRuler, Shield, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Bot, CircleAlert, FolderOpen, Hammer, ListChecks, Paperclip, PencilRuler, Plus, Shield, SlidersHorizontal, X } from 'lucide-react';
 import { AGENT_CLI_BY_ID } from '../../../shared/agent-clis';
 import { CHAT_EFFORT_LABEL, CHAT_MODE_LABEL, type ChatModelChoice, type ChatPermissionMode, type ChatThreadConfig } from '../../../shared/chat-types';
 import { modelLabel as modelName } from '../terminal/tile-chat-items';
@@ -21,6 +21,9 @@ import { folderOn, useSlashRows, type SlashAgent } from '../../lib/cli-slash-com
 import { detectComposerTrigger, mentionPath, planIsReady, promptHistory, replaceTrigger, stepPromptHistory, type ComposerRow, type PromptPosition } from './chat-assist';
 import { holdMessage, useHeldMessages } from '../../lib/held-messages';
 import { ChatTranscript } from './ChatTranscript';
+import { AgentCliProgress, AgentCliUpdate, startAgentInstall, useAgentsInstalling } from '../agents/AgentCliCare';
+import { useCliInstallStore } from '../../stores/cli-install-store';
+import { CustomApiDialog } from './CustomApiDialog';
 import { ChatSourcesPanel } from './ChatSources';
 import { ChatSurfaces } from './ChatSurfaces';
 import '../terminal/agent-session-gui.css';
@@ -185,12 +188,38 @@ export const ChatPane: React.FC<ChatPaneProps> = ({ threadId, onCreated, hero })
       });
   };
 
-  const providerRows: ChipRow[] = providers.map(p => ({
-    id: p.provider,
-    title: p.label,
-    detail: chatCapable(p) ? (AGENT_CLI_BY_ID[p.provider]?.tag ?? (p.provider === 'custom' ? 'Your own model API' : undefined)) : (p.reason || (p.installed ? 'No structured chat mode' : 'Not installed')),
-    disabled: !chatCapable(p),
-  }));
+  const here = !host.computer;
+  const [apiDialog, setApiDialog] = useState<'' | 'manage' | 'use'>('');
+  const installsDone = useCliInstallStore(s => Object.values(s.installs).filter(i => i.phase === 'done').length);
+  useEffect(() => { if (here && installsDone) void useChatStore.getState().loadProviders(true).catch(() => undefined); }, [here, installsDone, useChatStore]);
+  const closeApiDialog = useCallback(() => {
+    setApiDialog(was => {
+      const custom = useChatStore.getState().providers.find(p => p.provider === 'custom');
+      if (was === 'use' && custom && chatCapable(custom)) chooseLatest.current('custom');
+      return '';
+    });
+  }, [useChatStore]);
+  const chooseLatest = useRef<(id: string) => void>(() => undefined);
+  chooseLatest.current = id => { void chooseProvider(id); };
+  const installing = useAgentsInstalling().split(' ');
+  const providerRows: ChipRow[] = providers.map(p => {
+    const row: ChipRow = {
+      id: p.provider,
+      title: p.label,
+      detail: chatCapable(p) ? (AGENT_CLI_BY_ID[p.provider]?.tag ?? (p.provider === 'custom' ? 'Your own model API' : undefined)) : (p.reason || (p.installed ? 'No structured chat mode' : 'Not installed')),
+      disabled: !chatCapable(p),
+    };
+    if (!here) return row;
+    if (p.provider === 'custom') {
+      return chatCapable(p)
+        ? { ...row, beside: <button type="button" className="agent-cli-update" aria-label="Add or change models" title="Add or change models" onMouseDown={event => event.preventDefault()} onClick={() => setApiDialog('manage')}><SlidersHorizontal size={12} aria-hidden="true" /></button> }
+        : { ...row, detail: 'Your own model API', disabled: false, act: { label: 'Add', closes: true, run: () => setApiDialog('use') } };
+    }
+    if (!AGENT_CLI_BY_ID[p.provider]) return row;
+    const below = <AgentCliProgress cliId={p.provider} />;
+    return p.installed ? { ...row, beside: <AgentCliUpdate cliId={p.provider} />, below }
+      : { ...row, detail: 'Not installed', disabled: installing.includes(p.provider), act: { label: installing.includes(p.provider) ? 'Installing…' : 'Install', run: () => startAgentInstall(p.provider) }, below };
+  });
   const shortModelLabel = (label: string) => (label.startsWith(providerLabel + ' ') ? label.slice(providerLabel.length + 1) : label);
   const modelRows: ChipRow[] = [
     { id: '', title: 'Automatic', detail: defaultModel ? `${defaultModel.label} · ${providerLabel}'s default` : `${providerLabel}'s own default` },
@@ -248,10 +277,12 @@ export const ChatPane: React.FC<ChatPaneProps> = ({ threadId, onCreated, hero })
     <button type="button" className="asg-chip chat-attach-button" aria-label="Attach files" title="Attach files or images" disabled={configLocked || !!busy} onClick={() => fileInput.current?.click()}><Paperclip size={14} /></button>
     <ChipSelect label="Provider" value={config.provider} rows={providerRows} disabled={configLocked || providers.length === 0} icon={<Bot size={13} />}
       triggerLabel={providerLabel} panelTitle="Coding agents" panelDetail="Switch agents while keeping this conversation and its files."
-      help="Provider" onSelect={chooseProvider} />
+      help="Provider" onSelect={chooseProvider} foot={here ? { label: 'Add a model API', icon: <Plus size={12} aria-hidden="true" />, run: () => setApiDialog('manage') } : undefined} />
     <ChipSelect label="Model" value={config.model ?? ''} rows={modelRows} disabled={configLocked || models.length === 0} triggerLabel={modelLabel}
       panelTitle={`${providerLabel} models`} panelDetail="Choose the model for this chat."
-      help={models.length ? 'Model' : `${providerLabel} offers no model list here`} onSelect={id => applyConfig({ model: id || null, effort: null })} />
+      help={models.length ? 'Model' : `${providerLabel} offers no model list here`} onSelect={id => applyConfig({ model: id || null, effort: null })}
+      foot={here && config.provider === 'custom' ? { label: 'Add or change models', icon: <Plus size={12} aria-hidden="true" />, run: () => setApiDialog('manage') } : undefined} />
+    {apiDialog && <CustomApiDialog onClose={closeApiDialog} />}
     {efforts.length > 0 && <EffortChip value={effortValue} levels={effortRows.map(row => ({ id: row.id, title: row.title, detail: row.detail, isDefault: !!row.badge }))}
       disabled={configLocked} onSelect={id => applyConfig({ effort: id })} />}
     <span className="asg-composer-divider" aria-hidden="true" />

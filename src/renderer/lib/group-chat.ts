@@ -7,9 +7,10 @@ import { terminalArchiveId } from './terminal-io';
 import { subscribeTileConversations, tileConversation, tileTurnEndedAt, tileTurnRunning, watchTileConversations } from './tile-conversation';
 import { interruptTile, sendToTile } from './tile-senders';
 import { slashCommandName } from '../../shared/cli-slash-commands';
+import type { HistoryMessage } from '../components/terminal/tile-chat-items';
 import {
-  addressees, answerTo, catchUp, deliveryRef, deliveryText, settled, threadTitle,
-  type AgentEntry, type HeardMessage, type RoomEntry, type RoomMember, type RoomThread, type YouEntry,
+  addressees, answerTo, catchUp, deliveryRef, deliveryText, settled, sinceAsked, threadTitle,
+  type AgentEntry, type RoomEntry, type RoomMember, type RoomThread, type YouEntry,
 } from './group-chat-model';
 
 
@@ -19,7 +20,7 @@ const MAX_ENTRIES = 500;
 const MAX_TEXT = 24_000;
 const SAVE_MS = 400;
 const READABLE = new Set(['claude', 'codex']);
-const FOLLOW_MS = 1_500;
+const FOLLOW_MS = 1_000;
 const LAST_WORDS_MS = 700;
 const QUIET_MS = 8_000;
 const UNHEARD_MS = 45_000;
@@ -141,7 +142,7 @@ export interface RoomTransport {
   running(memberId: string): boolean;
   endedSince(memberId: string, since: number): boolean;
   readable(memberId: string): boolean;
-  answer(memberId: string, ref: string): Promise<{ heard: boolean; text: string } | null>;
+  answer(memberId: string, ref: string): Promise<{ heard: boolean; text: string; rows?: HistoryMessage[] } | null>;
   stop(memberId: string): void;
   subscribe(listener: () => void): () => void;
 }
@@ -151,11 +152,11 @@ const archiveOf = (id: string): string | undefined => terminalArchiveId(id) ?? s
 const turnRunning = (id: string): boolean => { const session = sessionOf(id); return !!session && tileTurnRunning(id, archiveOf(id), session.cliId ?? 'claude'); };
 const asking = (id: string): boolean => useNotificationStore.getState().notifications.some((n) => n.sessionId === id && !!n.prompt);
 
-interface Reader { conversation: string; cursor?: string; messages: Array<HeardMessage & { id: string }>; reading: boolean }
+interface Reader { conversation: string; cursor?: string; messages: HistoryMessage[]; reading: boolean }
 const readers = new Map<string, Reader>();
 const KEEP_HEARD = 400;
 
-async function hear(memberId: string, cli: string, nativeId: string): Promise<HeardMessage[]> {
+async function hear(memberId: string, cli: string, nativeId: string): Promise<HistoryMessage[]> {
   const conversation = `${cli}\u0000${nativeId}`;
   let reader = readers.get(memberId);
   if (!reader || reader.conversation !== conversation) { reader = { conversation, messages: [], reading: false }; readers.set(memberId, reader); }
@@ -163,9 +164,9 @@ async function hear(memberId: string, cli: string, nativeId: string): Promise<He
   reader.reading = true;
   try {
     for (let page = 0; page < (reader.cursor ? 8 : 80); page++) {
-      const result = await window.spalestudio.providerHistoryRead({ provider: cli, id: nativeId, ...(reader.cursor ? { cursor: reader.cursor } : {}) });
+      const result = await window.spalestudio.providerHistoryRead({ provider: cli, id: nativeId, live: true, ...(reader.cursor ? { cursor: reader.cursor } : {}) });
       const seen = new Set(reader.messages.map((message) => message.id));
-      for (const message of result.messages ?? []) if (!seen.has(message.id)) reader.messages.push({ id: message.id, role: message.role, text: message.text });
+      for (const message of result.messages ?? []) if (!seen.has(message.id)) reader.messages.push(message);
       if (result.nextCursor) reader.cursor = result.nextCursor;
       if (!result.more) break;
     }
@@ -191,7 +192,9 @@ const tiles: RoomTransport = {
     const session = sessionOf(id);
     const cli = session?.cliId ?? '';
     const nativeId = session && READABLE.has(cli) ? tileConversation(id, archiveOf(id), cli) : null;
-    return nativeId ? answerTo(await hear(id, cli, nativeId), ref) : null;
+    if (!nativeId) return null;
+    const heard = await hear(id, cli, nativeId);
+    return { ...answerTo(heard, ref), rows: sinceAsked(heard, ref) };
   },
   stop: (id) => interruptTile(id),
   subscribe: (listener) => {
@@ -210,6 +213,15 @@ export function registerRoomTransport(scope: string, transport: RoomTransport): 
   if (!listening.has(transport)) { listening.add(transport); transport.subscribe(pump); }
 }
 
+
+export const useRoomRows = create<Record<string, HistoryMessage[]>>()(() => ({}));
+const keepRows = (entryId: string, rows: HistoryMessage[] | null): void => {
+  const known = useRoomRows.getState();
+  if (rows ? known[entryId]?.length === rows.length && known[entryId].at(-1)?.id === rows.at(-1)?.id : !known[entryId]) return;
+  const next = { ...known };
+  if (rows) next[entryId] = rows; else delete next[entryId];
+  useRoomRows.setState(next, true);
+};
 
 interface Job { scope: string; threadId: string; entryId: string; memberId: string; ref: string; text: string; command?: boolean }
 const queues = new Map<string, Job[]>();
@@ -258,6 +270,7 @@ function follow(job: Job): void {
     if (timer) clearTimeout(timer);
     off();
     if (answering.get(job.memberId) === job) answering.delete(job.memberId);
+    keepRows(job.entryId, null);
     patch(job.threadId, job.entryId, { state, text: text.slice(0, MAX_TEXT) });
     pump();
   };
@@ -272,6 +285,7 @@ function follow(job: Job): void {
     if (over) return;
     if (answer) {
       heard = heard || answer.heard;
+      if (answer.rows) keepRows(job.entryId, answer.rows);
       if (answer.text !== lastText) { lastText = answer.text; changedAt = Date.now(); patch(job.threadId, job.entryId, { text: lastText.slice(0, MAX_TEXT) }); }
     }
     const now = Date.now();

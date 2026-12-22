@@ -9496,6 +9496,23 @@
   "The server lists no models; type the model ID.": "服务器没有列出模型，请输入模型 ID。",
   "The API key was not accepted.": "API 密钥未被接受。",
   "Answered “{0}” in {1} s.": "在 {1} 秒内回答了“{0}”。",
-  "No answer.": "没有回答。"
+  "No answer.": "没有回答。",
+  "Updating {0}…": "正在更新 {0}…",
+  "Update {0}": "更新 {0}",
+  "Update failed{0}": "更新失败{0}",
+  "Add or change models": "添加或更改模型",
+  "Terminals: every agent as its terminal": "终端：每个智能体显示为自己的终端",
+  "Chats: every agent as a chat": "聊天：每个智能体显示为聊天",
+  "Agents shown as": "智能体显示为",
+ "Agent chats": "智能体聊天",
+  "No live chats": "没有进行中的聊天",
+  "Launch the agents and their chats appear here.": "启动智能体后，它们的聊天会显示在这里。",
+  "Each agent shows its own terminal.": "每个智能体显示自己的终端。",
+  "The whole swarm as chats. Any agent switches to its terminal from its header.": "整个 Swarm 都显示为聊天。任何智能体都可以从其标题栏切换到终端。",
+  "Hide agents that are not installed": "隐藏未安装的智能体",
+  "Install another agent": "安装其他智能体",
+  "Could not update {0}: {1}": "无法更新 {0}：{1}",
+  "{0} is updated to {1}": "{0} 已更新到 {1}",
+  "{0} live chats{1}{2}": "{0} 个进行中的聊天{1}{2}"
  }
 }

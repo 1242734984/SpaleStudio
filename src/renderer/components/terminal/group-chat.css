@@ -15,6 +15,7 @@
 .grp-said { margin-top: 1px; }
 .grp-said > :first-child { margin-top: 0; }
 .grp-said > :last-child { margin-bottom: 0; }
+.grp-answer .chat-working-row { width: 100%; margin: 8px 0 2px; }
 
 .grp-answer .grp-mark::after { content: ''; position: absolute; inset: -1px; border: 1.5px solid transparent; border-radius: 50%; opacity: 0; pointer-events: none; }
 .grp-answer.is-working .grp-mark::after { opacity: 1; border-color: color-mix(in srgb, var(--chat-running) 22%, transparent); border-top-color: var(--chat-running); animation: grp-turn 1.1s linear infinite; }

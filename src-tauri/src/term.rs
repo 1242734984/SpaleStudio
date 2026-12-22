@@ -370,6 +370,12 @@ struct RunSeen {
     claude_dir: Option<std::path::PathBuf>,
 }
 
+fn claude_process(state: &crate::terminal_runtime::State) -> Option<(u32, u64)> {
+    if state.state != "agent" || state.cli_id.as_deref() != Some("claude") { return None; }
+    let (pid, generation) = state.process_id.as_deref()?.split_once(':')?;
+    Some((pid.parse().ok()?, generation.parse().ok()?))
+}
+
 fn run_seen(s: &mut Session, state: &crate::terminal_runtime::State) -> Option<RunSeen> {
     if s.ended || state.state != "agent" || s.history_key.is_empty() { return None; }
     let cli = match state.cli_id.as_deref()? { "claude" => "claude", "codex" => "codex", _ => return None };
@@ -1149,12 +1155,13 @@ impl Terminals {
         let mut boundaries=Vec::new();
         let mut bus_tiles=Vec::new();
         let mut runs=Vec::new();
+        let mut turns=Vec::new();
         // The ssh processes typed in the terminals, when every terminal's could be told.
         let mut typed_sshs=Some(Vec::new());
         // ssh's own question each terminal's ssh has on show now, and the computer each of those sshs went to.
         let mut asking: HashMap<String,(String,u64)> = HashMap::new();
         let mut went_to: HashMap<String,(Option<String>,Option<String>)> = HashMap::new();
-        let rows: Vec<_> = map.values_mut().map(|s| {
+        let mut rows: Vec<_> = map.values_mut().map(|s| {
             let ended = s.ended || s.live.as_ref().is_some_and(|l| !l.alive.load(Ordering::SeqCst));
             let expected = s.cli_id.as_deref().or(s.resource_provider.as_deref());
             let pid = s.live.as_ref().and_then(|l| l.pid);
@@ -1172,6 +1179,9 @@ impl Terminals {
             }
             if s.kind=="terminal" { bus_tiles.push((s.id.clone(),running_agent(s))); }
             if let Some(run)=run_seen(s,&state) { runs.push(run); }
+            if let Some(process)=claude_process(&state) {
+                if let Some(dir)=crate::claude_sessions::config_dir(&s.extra_env) { turns.push((s.id.clone(),dir,process)); }
+            }
             let mut row = serde_json::json!({"id":s.id,"archiveId":s.archive.as_ref().map(|a|a.id()),
                 "state":state.state,"cliId":state.cli_id,"processId":state.process_id});
             if let Some(remote) = &state.remote { row["remote"] = serde_json::json!(remote); }
@@ -1205,6 +1215,12 @@ impl Terminals {
             }
         }
         self.witness_runs(runs);
+        for (id,dir,(pid,generation)) in turns {
+            let Some(turn)=crate::claude_sessions::turn_at(&dir,pid,generation) else { continue };
+            if let Some(row)=rows.iter_mut().find(|row|row["id"]==id.as_str()) {
+                row["turn"]=serde_json::json!({"state":turn.state,"at":turn.at,"conversation":turn.native});
+            }
+        }
         serde_json::json!(rows)
     }
 

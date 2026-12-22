@@ -8,12 +8,12 @@ import { useTerminalStore } from '../../stores/terminal-store';
 import { useSwarmStore } from '../../stores/swarm-store';
 import { createFocusScope } from '../../lib/presence/focus-scope';
 import { useRightPanelStore } from '../right-panel/right-panel-store';
-import { ChevronDown, Crosshair, Plus, Send, ShieldOff, Terminal, X } from 'lucide-react';
+import { ChevronDown, Crosshair, MessageSquareText, Plus, Send, ShieldOff, Terminal, X } from 'lucide-react';
 import { SwarmPermissionPanel } from './AgentPermissionMenu';
 import { SwarmAddAgentDialog } from './SwarmAddAgentDialog';
 import { BlockedTaskDialog } from './SwarmPlanPane';
 import { SWARM_SELECT_AGENT_EVENT } from '../../stores/swarm-store';
-import type { SwarmRecord } from '../../lib/swarm/types';
+import type { SwarmAgentView, SwarmRecord } from '../../lib/swarm/types';
 import { effectiveGoalStatus } from '../../lib/swarm/plan-fold';
 import { Popover } from '../common/Popover';
 import { AlertMark } from './SwarmMarks';
@@ -32,7 +32,7 @@ export interface SwarmHeaderProps {
   activePanel: DockTab | 'none';
   onTogglePanel: (tab: DockTab) => void;
   onShowBoard: () => void;
-  onViewTerminals?: () => void;
+  onViewTerminals?: (view: SwarmAgentView) => void;
   terminalsOpen?: boolean;
   launchableIds: string[];
   resumableCount: number;
@@ -305,7 +305,10 @@ export const SwarmHeader: React.FC<SwarmHeaderProps> = (p) => {
               <Crosshair size={14} />
             </button>
             {p.onViewTerminals && (
-              <button type="button" className={`ssv-ghost ssv-ghost--icon${p.terminalsOpen ? ' is-on' : ''}`} aria-label="Terminals" title="Terminals" onClick={p.onViewTerminals}><Terminal size={14} /></button>
+              <div className="ssv-pair" role="group" aria-label="Agents shown as">
+                <button type="button" className={`ssv-ghost ssv-ghost--icon${p.terminalsOpen && swarm.agentView !== 'chat' ? ' is-on' : ''}`} aria-pressed={p.terminalsOpen && swarm.agentView !== 'chat'} aria-label="Terminals" title="Terminals: every agent as its terminal" onClick={() => p.onViewTerminals?.('terminal')}><Terminal size={14} /></button>
+                <button type="button" className={`ssv-ghost ssv-ghost--icon${p.terminalsOpen && swarm.agentView === 'chat' ? ' is-on' : ''}`} aria-pressed={p.terminalsOpen && swarm.agentView === 'chat'} aria-label="Chats" title="Chats: every agent as a chat" onClick={() => p.onViewTerminals?.('chat')}><MessageSquareText size={14} /></button>
+              </div>
             )}
             <button type="button" className="ssv-ghost ssv-ghost--icon" aria-label={t('swarm.add.title')} title={t('swarm.add.title')} onClick={() => setAddAgentOpen(true)}><Plus size={14} /></button>
             {p.onSetRosterMode && swarm.agents.length > 0 && (

@@ -991,12 +991,13 @@ fn bridge_sync(
             if window.label() != "main" { return Err("Only the main window closes SpaleStudio for an update.".into()); }
             app_update::arm(S(0))?
         }
-        "cliPrepareLaunch" => {
+        "cliPrepareLaunch" | "cliUpdateNow" => {
             let cli = S(0).to_string();
             let id = S(1).to_string();
             let ev = events.clone();
+            let newest = method == "cliUpdateNow";
             std::thread::spawn(move || {
-                let result = cli_update::prepare(&cli);
+                let result = if newest { cli_update::update(&cli) } else { cli_update::prepare(&cli) };
                 ev.emit("call:done", serde_json::json!({ "id": id, "result": result }));
             });
             serde_json::Value::Null

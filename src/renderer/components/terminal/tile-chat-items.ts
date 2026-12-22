@@ -10,7 +10,7 @@ import { plainCommand } from '../chat/tool-runs';
  * the CLI wrote the row (milliseconds since 1970), when its record says.
  */
 export type HistoryMessage = { id: string; role: 'user' | 'assistant' | 'tool' | 'system'; text: string; callId?: string; failed?: boolean; model?: string; effort?: string;
-  set?: { model?: string; effort?: string; saved?: boolean }; time?: number };
+  set?: { model?: string; effort?: string; saved?: boolean }; time?: number; started?: boolean };
 
 const INJECTED = new Set([
   'environment_context', 'user_instructions', 'INSTRUCTIONS', 'permissions instructions', 'permissions_instructions',
@@ -218,6 +218,7 @@ export function tileChatItems(messages: readonly HistoryMessage[], cwd?: string,
 function buildItems(messages: readonly HistoryMessage[], cwd: string | undefined, handoffs: 'expand' | 'strip' | null, agent?: string): ChatItem[] {
   const items: ChatItem[] = [];
   const calls = new Map<string, ChatItem>();
+  const started = new Set<string>();
   let openTool: ChatItem | null = null;
   let using: ModelInUse | null = null;
   let turnStart: number | null = null;
@@ -256,6 +257,14 @@ function buildItems(messages: readonly HistoryMessage[], cwd: string | undefined
     if (message.role === 'tool') {
       const call = /^Tool: ([^\n]+)(?:\n([\s\S]*))?$/.exec(message.text);
       const owner = message.callId ? calls.get(message.callId) : undefined;
+      if (call && owner && message.callId && started.delete(message.callId)) {
+        items.splice(items.lastIndexOf(owner), 1);
+        owner.seq = index;
+        items.push(owner);
+        openTool = owner.text ? null : owner;
+        return;
+      }
+      if (message.started && owner) return;
       if (call && !owner) {
         const name = call[1].trim();
         const row = describeTool(name, call[2] ?? '', cwd);
@@ -263,6 +272,7 @@ function buildItems(messages: readonly HistoryMessage[], cwd: string | undefined
         openTool = { ...base, kind: row.kind, title: row.kind === 'command' ? row.title : row.title || 'Tool', detail: row.detail, text: '', status: null, ...(code ? { code } : {}) };
         items.push(openTool);
         if (message.callId) calls.set(message.callId, openTool);
+        if (message.callId && message.started) started.add(message.callId);
         return;
       }
       const target = owner ?? (!message.callId ? openTool : null);

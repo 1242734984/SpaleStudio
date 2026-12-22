@@ -9,6 +9,7 @@ import { confirmAllRightPanelClose, runAllRightPanelCleanup } from './lib/right-
 import { useTerminalRuntime } from './hooks/useTerminalRuntime';
 import { wireAgentBusWorkspaces } from './lib/agent-bus-workspaces';
 import { wireUniqueTerminalNames } from './lib/unique-terminal-names';
+import { watchSwarmAgentViews } from './lib/swarm/agent-view';
 import { installFloatingTerminalLinks } from './lib/browser/floating-terminal-links';
 import { installRemoteBrowserLinks } from './lib/browser/remote-browser-links';
 import { pageBootSessionSweep, sweepBootSessions } from './lib/boot-session-sweep';
@@ -332,6 +333,7 @@ export const App: React.FC = () => {
   useTerminalRuntime();
   useEffect(() => wireAgentBusWorkspaces(), []);
   useEffect(() => wireUniqueTerminalNames(), []);
+  useEffect(() => watchSwarmAgentViews(), []);
   useEffect(() => { void sweepOrphanSessionsAtBoot().catch(error => console.warn('[boot] Terminal cleanup failed', error)); }, []);
   useEffect(() => { const timer = setTimeout(() => { void autoUpdateOutdatedHooks(); }, 20_000); return () => clearTimeout(timer); }, []);
   if (window.spalestudio?.isFloatingWindow?.()) {

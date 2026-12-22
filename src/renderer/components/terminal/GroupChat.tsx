@@ -7,7 +7,15 @@ import {
   addressees, completeMention, mentionAt, mentionChoices, roomMembers, threadBusy,
   type AgentEntry, type MentionChoice, type RoomEntry, type RoomMember, type YouEntry,
 } from '../../lib/group-chat-model';
-import { cliName, sayInRoom, sendAgain, stopAnswer, takeBack, useGroupChat, useRoomScope } from '../../lib/group-chat';
+import { cliName, sayInRoom, sendAgain, stopAnswer, takeBack, useGroupChat, useRoomRows, useRoomScope } from '../../lib/group-chat';
+import { followAgentScreen } from '../../lib/agent-screen';
+import { useNotificationStore } from '../../stores/notification-store';
+import { WorkBar } from '../chat/WorkBar';
+import { doingNow } from '../chat/tool-runs';
+import { LIVE_ID } from './tile-live';
+import { tileChatItems, type HistoryMessage } from './tile-chat-items';
+import { useLiveWork } from './use-live-work';
+import { useTurnWaiting } from './use-turn-waiting';
 import { OpenMark, openMarkKind } from '../layout/open-marks';
 import { ThreadsPanel, ThreadsShell } from '../chat/ChatThreads';
 import type { ThreadRow } from '../chat/chat-threads-model';
@@ -33,11 +41,30 @@ export interface GroupChatProps {
   unnamed?: 'everyone' | 'first';
 }
 
-const Answer: React.FC<{ entry: AgentEntry; live: RoomMember | undefined; scope: string; threadId: string; room: readonly RoomMember[]; onShowMember: (id: string) => void; onTakeBack: (entryId: string) => void }> = React.memo(({ entry, live, scope, threadId, room, onShowMember, onTakeBack }) => {
+const NOTHING_READ: HistoryMessage[] = [];
+
+const AnswerNow: React.FC<{ entry: AgentEntry; session: TerminalSession; visible: boolean; onStop: () => void }> = ({ entry, session, visible, onStop }) => {
+  const rows = useRoomRows((s) => s[entry.id]) ?? NOTHING_READ;
+  const read = useMemo(() => tileChatItems(rows, session.cwd), [rows, session.cwd]);
+  const waits = useTurnWaiting(session, visible);
+  const asked = useNotificationStore((s) => s.notifications.some((n) => n.sessionId === session.id && !!n.prompt));
+  const status = waits || asked ? 'waiting' : 'running';
+  const { items, work } = useLiveWork(session.id, read, status);
+  useEffect(() => (visible ? followAgentScreen(session.id) : undefined), [visible, session.id]);
+  const said = items.find((item) => item.id === `${LIVE_ID}said`)?.text;
+  const html = useMemo(() => (said ? renderMarkdown(said) : ''), [said]);
+  return <>
+    {html && <div className="chat-markdown grp-said" dangerouslySetInnerHTML={{ __html: html }} />}
+    <WorkBar doing={doingNow(items, status, work?.doing)} since={work?.since ?? entry.at} tokens={work?.tokens} onInterrupt={onStop} />
+  </>;
+};
+
+const Answer: React.FC<{ visible: boolean; entry: AgentEntry; live: RoomMember | undefined; scope: string; threadId: string; room: readonly RoomMember[]; onShowMember: (id: string) => void; onTakeBack: (entryId: string) => void }> = React.memo(({ visible, entry, live, scope, threadId, room, onShowMember, onTakeBack }) => {
+  const session = useTerminalStore((s) => (live && entry.state === 'working' ? s.sessions.find((candidate) => candidate.id === live.id) : undefined));
   const html = useMemo(() => (entry.text ? renderMarkdown(entry.text) : ''), [entry.text]);
   const waiting = entry.state === 'queued', working = entry.state === 'working';
   const word = waiting ? 'is in a turn. Your message goes when it ends.'
-    : working && !entry.text ? 'is answering'
+    : working && !entry.text && !session ? 'is answering'
       : entry.state === 'elsewhere' ? (entry.command ? 'ran it in its own tab' : 'answered in its own tab')
         : entry.state === 'failed' ? 'did not get this message' : '';
   return (
@@ -48,7 +75,7 @@ const Answer: React.FC<{ entry: AgentEntry; live: RoomMember | undefined; scope:
         {word && <span className="grp-word">{word}</span>}
         <span className="grp-acts">
           {waiting && <button type="button" onClick={() => onTakeBack(entry.id)} title={`Take this message back: ${entry.name} has not been sent it yet`}><CornerUpLeft size={12} aria-hidden="true" />Take back</button>}
-          {working && live && <button type="button" onClick={() => stopAnswer(scope, live.id)} title={`Stop ${entry.name}'s turn`}>Stop</button>}
+          {working && live && !session && <button type="button" onClick={() => stopAnswer(scope, live.id)} title={`Stop ${entry.name}'s turn`}>Stop</button>}
           {entry.state === 'failed' && room.some((member) => member.name === entry.name)
             && <button type="button" onClick={() => { sendAgain(threadId, entry.id, room); }}><RotateCw size={12} aria-hidden="true" />Send again</button>}
           {live && <button type="button" className="grp-open" onClick={() => onShowMember(live.id)} aria-label={`Open ${entry.name}'s tab`} title={`Open ${entry.name}'s own tab`}><SquareArrowOutUpRight size={12} aria-hidden="true" /></button>}
@@ -56,6 +83,7 @@ const Answer: React.FC<{ entry: AgentEntry; live: RoomMember | undefined; scope:
       </header>
       {entry.state === 'failed' && <p className="grp-error" role="alert"><CircleAlert size={13} aria-hidden="true" /><span>{entry.error || 'The message could not be delivered.'}</span></p>}
       {html && <div className="chat-markdown grp-said" dangerouslySetInnerHTML={{ __html: html }} />}
+      {session && <AnswerNow entry={entry} session={session} visible={visible} onStop={() => stopAnswer(scope, session.id)} />}
     </article>
   );
 });
@@ -206,7 +234,7 @@ export const GroupChat: React.FC<GroupChatProps> = ({ members, visible, onShowMe
               <div className="chat-transcript__column">
                 {entries.map((entry) => entry.kind === 'you'
                   ? <Said key={entry.id} entry={entry} />
-                  : <Answer key={entry.id} entry={entry} scope={scope} threadId={thread!.id} room={room} onShowMember={onShowMember} onTakeBack={onTakeBack}
+                  : <Answer key={entry.id} visible={visible} entry={entry} scope={scope} threadId={thread!.id} room={room} onShowMember={onShowMember} onTakeBack={onTakeBack}
                     live={room.find((member) => member.id === entry.memberId && member.name === entry.name)} />)}
               </div>
             </div>}

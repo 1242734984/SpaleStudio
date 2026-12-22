@@ -1,0 +1,12 @@
+.agent-cli-update { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--text-tertiary); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.agent-cli-update:hover:not(:disabled), .agent-cli-update:focus-visible { background: var(--bg-hover); color: var(--text-primary); outline: 0; }
+.agent-cli-update:disabled { cursor: default; }
+.agent-cli-update.is-working svg { animation: agent-cli-turn 0.9s linear infinite; }
+.agent-cli-progress { padding: 2px 8px 6px; }
+.agent-cli-progress .cli-install-track.is-open .cli-install-fill { animation: agent-cli-slide 1.4s var(--ease-in-out, ease-in-out) infinite; }
+.agent-cli-progress .cli-install-output { user-select: text; }
+.custom-api-dialog { max-width: 760px; }
+.custom-api-dialog .settings-group-label { display: none; }
+@keyframes agent-cli-turn { to { transform: rotate(360deg); } }
+@keyframes agent-cli-slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) { .agent-cli-update.is-working svg, .agent-cli-progress .cli-install-track.is-open .cli-install-fill { animation: none; } }

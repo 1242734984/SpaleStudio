@@ -10,6 +10,7 @@ import { useSwarmStore } from '../stores/swarm-store';
 import { useTerminalRemoteStore } from '../stores/terminal-remote-store';
 import { useSshLaunchStore } from './ssh-launch';
 import { permissionScreen, providerForSession, swarmAgentForSession } from './permission-context';
+import { followAgentScreen, useAgentScreenStore } from './agent-screen';
 import { answerCurrentPrompt } from './permission-consent';
 import { permissionWitnesses, promptFingerprint } from './permission-witness';
 import { recentOutput, recentOutputAt, terminalArchiveId, terminalWasAttached } from './terminal-io';
@@ -31,7 +32,7 @@ import {
   FIRST_PROMPT_RETRY, OTHER_WORKSPACE_ID, REMOTE_PROTOCOL, SEND_ANOTHER_WAY,
   historyTranscript, listedSession, pickAnswer, promptFamily, ptyStarted, remoteSessionState, screenSaysWorking, terminalCommands, terminalTranscript, shownRemoteWorkspaces, reportedTranscript,
   screenTranscript, transcriptMark, transcriptPage,
-  type RemoteItem, type RemoteSession, type RemoteSessionState, type RemoteWorkspace, type TerminalCommand,
+  type RemoteItem, type RemoteLive, type RemoteSession, type RemoteSessionState, type RemoteWorkspace, type TerminalCommand,
 } from './remote-sessions-model';
 
 declare const __SPALE_RELEASE__: string;
@@ -48,7 +49,9 @@ const KEEP_MESSAGES = 600;
 const FIRST_READ_PAGES = 80;
 const LATER_READ_PAGES = 8;
 const FIRST_READ_TAIL_BYTES = 4 * 1024 * 1024;
-const WORKING_READ_MS = 2_000;
+const WORKING_READ_MS = 1_000;
+const FOLLOWED_FOR_MS = 5 * 60_000;
+const LIVE_SAID_MOST = 20_000;
 const BUSY_OUTPUT_MS = 4_000;
 const FRESH_SESSION_MS = 120_000;
 const WATCH_EXPIRES_MS = 45_000;
@@ -226,9 +229,28 @@ function transcriptView(session: TerminalSession, state: RemoteSessionState): Tr
   return { source: 'screen', conversation: 'screen', items: screenTranscript(screenText(session.id), recentOutputAt(session.id)), activity: null };
 }
 
-function activityOf(session: TerminalSession, state: RemoteSessionState, view: TranscriptView): string | null {
+const followed = new Map<string, { until: number; stop: () => void }>();
+
+function follow(id: string): void {
+  const had = followed.get(id);
+  followed.set(id, { until: Date.now() + FOLLOWED_FOR_MS, stop: had?.stop ?? followAgentScreen(id) });
+}
+
+function unfollow(over: (id: string, until: number) => boolean): void {
+  for (const [id, one] of [...followed]) if (over(id, one.until)) { followed.delete(id); one.stop(); }
+}
+
+function liveOf(session: TerminalSession, state: RemoteSessionState): RemoteLive | null {
+  if (state !== 'working' || !followed.has(session.id)) return null;
+  const screen = useAgentScreenStore.getState().byId[session.id];
+  if (!screen?.work && !screen?.live) return null;
+  return { ...screen.work, ...(screen.live?.doing ? { doing: screen.live.doing } : {}), ...(screen.live?.said ? { said: screen.live.said.slice(0, LIVE_SAID_MOST) } : {}) };
+}
+
+function activityOf(session: TerminalSession, state: RemoteSessionState, view: TranscriptView, live: RemoteLive | null): string | null {
   if (state !== 'working') return null;
   if (view.activity) return view.activity;
+  if (live?.doing) return live.doing;
   if (view.source === 'history' || supportsNativeHistoryVerification(cliOf(session) ?? '')) return 'Thinking';
   const owned = swarmAgentForSession(session.id);
   return (owned && activityTextForDisplay(owned.agent.activityText)) || lastInformativeLine(screenText(session.id)) || 'Working';
@@ -248,6 +270,7 @@ function remoteSessionOf(session: TerminalSession, prompts: Map<string, SpaleNot
   const cli = cliOf(session);
   const state = stateOf(session, prompts);
   const asked = state === 'asking' ? askedPrompt(session, prompts) : null;
+  const live = liveOf(session, state);
   return {
     id: session.id,
     historyKey: session.historyKey ?? null,
@@ -259,12 +282,13 @@ function remoteSessionOf(session: TerminalSession, prompts: Map<string, SpaleNot
     swarm: owned ? { id: owned.swarm.workspaceId, role: owned.agent.role } : null,
     started,
     state,
-    activity: activityOf(session, state, transcriptView(session, state)),
+    activity: activityOf(session, state, transcriptView(session, state), live),
     question: asked?.question ?? null,
     questionDetail: asked?.detail ?? null,
     choices: asked?.options.map((option) => option.label) ?? [],
     choiceNotes: asked?.options.some((option) => option.description) ? asked.options.map((option) => option.description ?? '') : [],
     createdAt: new Date(session.createdAt || Date.now()).toISOString(),
+    ...(live ? { live } : {}),
   };
 }
 
@@ -320,7 +344,7 @@ function readHistory(session: TerminalSession, source: { provider: string; nativ
     let more = false;
     const fresh: HistoryMessage[] = [];
     for (let page = 0; page < (target.read ? LATER_READ_PAGES : FIRST_READ_PAGES); page++) {
-      const result = await window.spalestudio.providerHistoryRead({ provider: source.provider, id: source.nativeId, ...(next ? { cursor: next } : { tail: FIRST_READ_TAIL_BYTES }) });
+      const result = await window.spalestudio.providerHistoryRead({ provider: source.provider, id: source.nativeId, live: true, ...(next ? { cursor: next } : { tail: FIRST_READ_TAIL_BYTES }) });
       fresh.push(...(result.messages ?? []));
       if (result.nextCursor) next = result.nextCursor;
       more = !!result.more;
@@ -514,6 +538,7 @@ function stopWatching(): void {
   if (sessionWatchers.size) return;
   if (ticker) clearInterval(ticker);
   ticker = null;
+  unfollow(() => true);
   hooksOff?.();
   hooksOff = null;
   hookTouched.clear();
@@ -532,6 +557,7 @@ async function tickOnce(push: Push): Promise<void> {
   for (const [conn, watcher] of sessionWatchers) if (now - watcher.renewed > WATCH_EXPIRES_MS) sessionWatchers.delete(conn);
   if (!sessionWatchers.size) { stopWatching(); return; }
   const { sessions, live } = await snapshot();
+  unfollow((id, until) => now > until || !live.some((one) => one.id === id));
   refreshWatched(live, sessions);
   const views = new Map(live.map((session) => {
     const state = sessions.find((s) => s.id === session.id)?.state ?? 'idle';
@@ -625,6 +651,7 @@ export function remoteSessionMethods(helpers: { push: Push; requireFolder: (path
     'session.transcript': async (p) => {
       watchTileConversations();
       const session = sessionNamed(p.sessionId);
+      if (sessionWatchers.size && kindOf(session) === 'agent') follow(session.id);
       await refreshTranscript(session, TRANSCRIPT_READ_ROUNDS);
       const view = transcriptView(session, stateOf(session, pendingPrompts()));
       return transcriptPage(view.conversation, view.items, { after: str(p.after, 4000) || undefined, limit: p.limit });

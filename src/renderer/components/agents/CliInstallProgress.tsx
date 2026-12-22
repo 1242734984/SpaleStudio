@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useCliInstallStore, PHASE_LABEL } from '../../stores/cli-install-store';
 import { getAgentCli } from '../../../shared/agent-clis';
 import { installAgentCli } from '../../lib/install-agent-cli';
+import { updateAgentCli } from '../../lib/update-agent-cli';
 
 function useSmoothPercent(target: number): number {
   const [shown, setShown] = useState(target);
@@ -32,7 +33,7 @@ export const CliInstallProgress: React.FC<{ cliId: string }> = ({ cliId }) => {
     const cli = getAgentCli(cliId);
     useCliInstallStore.getState().dismiss(cliId);
     setShowOutput(false);
-    if (cli) void installAgentCli(cli);
+    if (cli) void (install.update ? updateAgentCli(cli) : installAgentCli(cli));
   };
 
   return (
@@ -43,7 +44,8 @@ export const CliInstallProgress: React.FC<{ cliId: string }> = ({ cliId }) => {
       </span>
       <span className="cli-install-meta">
         <span className="cli-install-phase" title={failed ? install.error : undefined}>
-          {failed ? (native ? install.error || 'Installation needs attention' : `Install failed${install.error ? ` — ${install.error}` : ''}`) : PHASE_LABEL[install.phase]}
+          {failed ? (native ? install.error || 'Installation needs attention' : install.update ? `Update failed${install.error ? `: ${install.error}` : ''}` : `Install failed${install.error ? ` — ${install.error}` : ''}`)
+            : install.update && install.phase === 'done' ? 'Updated' : PHASE_LABEL[install.phase]}
         </span>
         {!failed && <span className="cli-install-pct">{pct}%</span>}
         {failed && !native && <span className="cli-install-actions">

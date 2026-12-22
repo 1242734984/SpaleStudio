@@ -4,6 +4,7 @@ import { applyTerminalRuntimeSnapshots } from '../lib/terminal-runtime';
 import { observeTerminalRemotes } from '../stores/terminal-remote-store';
 import { observeAgentLaunches } from '../lib/agent-launch';
 import { forgetAgentScreen } from '../lib/agent-screen';
+import { observeAgentTurns, watchAgentScreenTurns } from '../lib/agent-turns';
 import type { TerminalRuntimeSnapshot } from '../../shared/types';
 
 // An agent on this computer that was ended from outside leaves no mark on its screen: when its terminal stops
@@ -41,6 +42,7 @@ export function useTerminalRuntime(): void {
             observeTerminalRemotes(snapshots, live);
             observeAgentLaunches(snapshots, live);
             forgetEndedAgentScreens(snapshots, live);
+            observeAgentTurns(snapshots);
             try { await applyTerminalRuntimeSnapshots(snapshots); failed = false; }
             catch (error) {
               if (!failed) reportDiagnostic('app-error', 'Could not reopen the terminal shell',
@@ -58,7 +60,8 @@ export function useTerminalRuntime(): void {
     };
     const wake = () => { if (timer) clearTimeout(timer); void tick(); };
     const offExit = api.onTerminalExit(wake);
+    const offTurns = watchAgentScreenTurns();
     void tick();
-    return () => { disposed = true; if (timer) clearTimeout(timer); offExit(); };
+    return () => { disposed = true; if (timer) clearTimeout(timer); offExit(); offTurns(); };
   }, []);
 }

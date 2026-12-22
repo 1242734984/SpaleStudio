@@ -219,6 +219,17 @@ export class CodexUpdater {
     try { const state = await read(file); state.latest = latest; await this.write(file, state); }
     finally { await finish(); }
   }
+  async update() {
+    const latest = version(await this.fetchLatest());
+    if (!latest) throw Error('Codex update discovery returned no valid version.');
+    const file = path.join(this.root, 'state.json'), unlock = await lock(this.root, true);
+    try {
+      const state = await read(file);
+      state.latest = latest; state.checkedAt = this.now(); delete state.failure;
+      await this.write(file, state);
+    } finally { await unlock(); }
+    return await this.prepare();
+  }
   async installed(found, state) {
     const call = await invocation(found), key = await fingerprint(found, call);
     const bad = state.unusable?.[found];
@@ -328,9 +339,9 @@ export class CodexUpdater {
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const [mode, root, found, npm] = process.argv.slice(2);
   try {
-    if (!root || !['refresh', 'prepare'].includes(mode)) throw Error('Invalid Codex update request');
+    if (!root || !['refresh', 'prepare', 'update'].includes(mode)) throw Error('Invalid Codex update request');
     const updater = new CodexUpdater({ root, found, npm });
-    const result = mode === 'refresh' ? await updater.refresh() : await updater.prepare();
+    const result = await updater[mode]();
     console.log(JSON.stringify(result || { ok: true }));
   } catch (e) { console.log(JSON.stringify({ error: e.message, errorCode: e.errorCode || 'update-failed', installed: e.installed })); process.exitCode = 1; }
 }

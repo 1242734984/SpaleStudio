@@ -9,7 +9,7 @@ async function main() {
   const { Terminal } = await import('@xterm/xterm');
   const screen = await import('../src/renderer/lib/agent-screen');
   const {
-    statusSignal, claudeTitle, readCodexScreen, readClaudeHeader, readClaudeEffort, readClaudeMode, readClaudeWork, readOpenCodeLine, readOpenCodeScreen,
+    statusSignal, claudeTitle, claudeTitleTurn, followAgentScreen, readClaudeSaid, readCodexScreen, readClaudeHeader, readClaudeEffort, readClaudeMode, readClaudeWork, readOpenCodeLine, readOpenCodeScreen,
     useAgentScreenStore, watchAgentScreen, unwatchAgentScreen, forgetAgentScreen,
   } = screen;
 
@@ -23,9 +23,11 @@ async function main() {
   const says = (name: string, got: unknown, want: unknown) => check(name, same(got, want), got);
 
   // Out of band.
-  says('Codex says it is up', statusSignal('state=idle:app=codex'), { cli: 'codex' });
-  says('and while it works or asks', statusSignal('state=blocked:app=codex:kind=permission'), { cli: 'codex' });
-  says('OpenCode says it is up', statusSignal('state=idle:app=opencode'), { cli: 'opencode' });
+  says('Codex says it is up', statusSignal('state=idle:app=codex'), { cli: 'codex', turn: 'idle' });
+  says('and while it works or asks', statusSignal('state=blocked:app=codex:kind=permission'), { cli: 'codex', turn: 'waiting' });
+  says('Codex says it works', statusSignal('state=working:app=codex'), { cli: 'codex', turn: 'working' });
+  says('a state this app does not know says only who it is', statusSignal('state=dreaming:app=codex'), { cli: 'codex' });
+  says('OpenCode says it is up', statusSignal('state=idle:app=opencode'), { cli: 'opencode', turn: 'idle' });
   says('either says it left', statusSignal('state=clear'), { ended: true });
   says('another program\'s status is nobody\'s', statusSignal('state=idle:app=vim'), null);
   says('nor is a question', statusSignal('?'), null);
@@ -35,6 +37,9 @@ async function main() {
   says('also while it works', claudeTitle('\u2802 Three boats'), 'maybe');
   says('a name alone says nothing', claudeTitle('Three boats'), null);
   says('its empty title as it leaves', claudeTitle(''), 'left');
+  says('the mark in its title while it works', ['\u25d0 Three boats', '\u25d1 Claude Code', '\u2802 Three boats'].map(claudeTitleTurn), ['working', 'working', 'working']);
+  says('and while it does nothing', claudeTitleTurn('\u2733 Three boats'), 'idle');
+  says('a title with no mark says neither', claudeTitleTurn('Three boats'), null);
   says('a shell\'s title is not Claude Code\'s', claudeTitle('me@lab-pc: ~/Claude Code'), null);
 
   // Codex 0.174.0.
@@ -311,6 +316,70 @@ async function main() {
   check('nor is an end written with saved history', entry('t4')?.cli === 'codex', entry('t4'));
   unwatchAgentScreen('t4');
   forgetAgentScreen('t4');
+
+  const { readFileSync } = await import('node:fs');
+  const { alreadySaid, withLiveItems } = await import('../src/renderer/components/terminal/tile-live');
+  const { doingNow } = await import('../src/renderer/components/chat/tool-runs');
+  const { tr } = await import('../src/renderer/lib/i18n-runtime');
+  const recorded = (name: string) => readFileSync(new URL(`./fixtures/agent-screen/${name}`, import.meta.url), 'utf8').trim().split('\n').map(line => JSON.parse(line) as [number, string]);
+  const play = async (id: string, chunks: Array<[number, string]>, speed: number, seen: () => void) => {
+    const term = new Terminal({ cols: 100, rows: 40, scrollback: 1000, allowProposedApi: true });
+    watchAgentScreen(id, term);
+    const stop = followAgentScreen(id);
+    const off = useAgentScreenStore.subscribe(seen);
+    let at = chunks[0][0];
+    for (const [time, data] of chunks) {
+      const pause = (time - at) * 1000 / speed;
+      if (pause > 4) await wait(pause);
+      at = time;
+      await write(term, data);
+    }
+    await wait(SETTLED * 2);
+    off();
+    stop();
+    unwatchAgentScreen(id);
+    term.dispose();
+  };
+  const note = (list: string[], value: string | undefined) => { if (value && list[list.length - 1] !== value) list.push(value); };
+  const saw = { claude: [] as string[], codex: [] as string[], said: [] as string[], doing: [] as string[], bars: [] as string[], thinking: false, writing: false, clock: false, codexClock: false };
+  await Promise.all([
+    play('r1', recorded('claude-2.1.355.jsonl'), 1.5, () => {
+      const now = entry('r1');
+      note(saw.claude, now?.turn);
+      note(saw.said, now?.live?.said);
+      note(saw.doing, now?.live?.doing);
+      saw.thinking ||= !!now?.work?.thinking;
+      saw.writing ||= !!now?.work?.writing;
+      saw.clock ||= !!now?.work?.since;
+      if (now?.work) note(saw.bars, doingNow(withLiveItems([], true, now.work, now.live), 'running', now.live?.doing));
+    }),
+    play('r2', recorded('codex-0.179.0.jsonl'), 1.5, () => {
+      const now = entry('r2');
+      note(saw.codex, now?.turn);
+      saw.codexClock ||= !!now?.work?.since;
+    }),
+  ]);
+  check('a recorded Claude Code turn works, then is idle', same(saw.claude.slice(-2), ['working', 'idle']), saw.claude);
+  check('what it says is read from its screen', saw.said[0]?.startsWith('Ping is a network utility that sends ICMP Echo Request packets to a host and waits for Echo Reply packets') === true, saw.said);
+  check('its command is named while it runs, without the clock', same(saw.doing, ['Pinging the local loopback address five times']), saw.doing);
+  check('its thinking and its clock are read', saw.thinking && saw.clock, saw);
+  check('the bar says it thinks and names the command', saw.bars.includes(tr('Thinking')) && saw.bars.includes('Pinging the local loopback address five times'), saw.bars);
+  check('none of it stays once it is done', !entry('r1')?.live && !entry('r1')?.work, entry('r1'));
+  check('a recorded Codex turn works, and its clock is read', saw.codex.includes('working') && saw.codexClock, saw);
+  forgetAgentScreen('r1');
+  forgetAgentScreen('r2');
+
+  type Ink = 'plain' | 'grey' | 'other';
+  const inked = (text: string, dot: Ink = 'plain') => ({ text, ink: (at: number): Ink => (at === 0 ? dot : 'plain') });
+  says('an answer older than the newest message is not the live one', readClaudeSaid([inked('● An old answer.'), inked(''), inked('❯ and now?'), inked('')], 80, null), null);
+  says('the row of a command is not what it says', readClaudeSaid([inked('● I will ping.'), inked('● Pinging', 'grey'), inked('  ⎿  $ ping')], 80, null), 'I will ping.');
+  const base = { createdAt: 0, seq: 0, streaming: false };
+  const answer = { ...base, id: 'a', kind: 'assistant' as const, text: 'I will run `ping` and [read](https://example.com) it.' };
+  const running = { ...base, id: 't', kind: 'command' as const, title: 'ping', text: '', status: null };
+  check('a sentence its file already has is not shown twice', alreadySaid([answer], 'I will run ping and read it.') && !alreadySaid([answer], 'Now the answer.'));
+  says('what it says stands before the command that runs after it', withLiveItems([running], true, {}, { said: 'I will ping.' }).map(item => item.id), ['live:said', 't']);
+  says('a command on the screen is named, though its words are not in the file yet', doingNow(withLiveItems([], true, { writing: true }, { said: 'I will ping.', doing: 'Ping the host' }), 'running', 'Ping the host'), 'Ping the host');
+  says('an idle agent has no live rows', withLiveItems([answer], false, { thinking: true }, { said: 'New' }).map(item => item.id), ['a']);
 
   if (failures) { console.log(`\n${failures} check(s) failed`); process.exit(1); }
   console.log('\nall checks passed');

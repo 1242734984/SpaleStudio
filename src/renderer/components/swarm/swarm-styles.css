@@ -106,6 +106,7 @@
 .ssv-divider { flex-shrink: 0; width: 1px; height: 18px; background: var(--border-primary); }
 
 .ssv-acts { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
+.ssv-pair { display: flex; flex: none; }
 .ssv-tools { display: flex; flex: none; align-items: center; gap: 1px; height: 28px; }
 .ssv-tools .ssv-ghost, .ssv-tools .ssv-icon-btn { height: 24px; border-radius: 6px; color: var(--text-secondary); }
 .ssv-tools .ssv-icon-btn { width: 28px; }
@@ -175,6 +176,7 @@
   .ssv-run { grid-column: 1 / -1; grid-row: 2; }
 }
 @container swarmview (max-width: 640px) {
+  .ssv-pair .ssv-ghost--icon { width: 22px; padding: 0; }
   .ssv-bar { grid-template-columns: minmax(0, 1fr); padding-left: 12px; }
   .ssv-who, .ssv-acts, .ssv-run { grid-column: 1; }
   .ssv-run { grid-row: 2; flex-wrap: wrap; }

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Crosshair, Terminal } from 'lucide-react';
+import { Crosshair, MessageSquareText, Terminal } from 'lucide-react';
 import type { SwarmAgent, SwarmGoal, SwarmRecord, SwarmTask } from '../../lib/swarm/types';
 import { ROLE_LABEL, SYSTEM_LABEL } from '../../lib/swarm/types';
 import { activityTextForDisplay } from '../../lib/swarm/activity-text';
@@ -84,12 +84,13 @@ interface TileProps {
   rootPath: string;
   hasEscalation: boolean;
   onViewTerminal?: (id: string) => void;
+  asChats?: boolean;
   dimmed: boolean;
   tileRef: (el: HTMLDivElement | null) => void;
   finishedLine?: string;
 }
 
-export const AgentTile: React.FC<TileProps> = React.memo(({ agent, now, selected, core = false, compact, width, onSelect, messageCount, task, goal, rootPath, hasEscalation, onViewTerminal, dimmed, tileRef, finishedLine }) => {
+export const AgentTile: React.FC<TileProps> = React.memo(({ agent, now, selected, core = false, compact, width, onSelect, messageCount, task, goal, rootPath, hasEscalation, onViewTerminal, asChats, dimmed, tileRef, finishedLine }) => {
   const [hover, setHover] = useState(false);
   const tileEl = useRef<HTMLDivElement | null>(null);
   const popEl = useRef<HTMLDivElement | null>(null);
@@ -244,7 +245,7 @@ export const AgentTile: React.FC<TileProps> = React.memo(({ agent, now, selected
           {(canTerminal || canFollow) && (
             <div className="ssb-pop-actions">
               {canTerminal && (
-                <button type="button" className="ssv-press" onClick={(e) => { e.stopPropagation(); onViewTerminal(agent.id); }}><Terminal size={11} /> Terminal</button>
+                <button type="button" className="ssv-press" onClick={(e) => { e.stopPropagation(); onViewTerminal(agent.id); }}>{asChats ? <><MessageSquareText size={11} /> Chat</> : <><Terminal size={11} /> Terminal</>}</button>
               )}
               {canFollow && agent.sessionId && (
                 <button
@@ -377,13 +378,14 @@ export interface SwarmBoardProps {
   onTileHeights: (heights: Record<string, number>) => void;
   boardRef: React.RefObject<HTMLDivElement>;
   onViewTerminal?: (agentId: string) => void;
+  asChats?: boolean;
   onOpenGit?: () => void;
   onOpenMessage?: (messageId: string) => void;
   celebrate: boolean;
   covered?: object;
 }
 
-export const SwarmBoard: React.FC<SwarmBoardProps> = ({ swarm, selectedId, onSelect, zoom, pan, settling, onSettled, onPan, onReveal, compact, layout, onTileHeights, boardRef, onViewTerminal, onOpenGit, onOpenMessage, celebrate, covered }) => {
+export const SwarmBoard: React.FC<SwarmBoardProps> = ({ swarm, selectedId, onSelect, zoom, pan, settling, onSettled, onPan, onReveal, compact, layout, onTileHeights, boardRef, onViewTerminal, asChats, onOpenGit, onOpenMessage, celebrate, covered }) => {
   const nowRef = useRef(Date.now());
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => { nowRef.current = Date.now(); tick((n) => n + 1); }, 1000); return () => clearInterval(t); }, []);
@@ -644,7 +646,7 @@ export const SwarmBoard: React.FC<SwarmBoardProps> = ({ swarm, selectedId, onSel
     return {
       agent: a, now, selected: selectedId === a.id, compact, onSelect, messageCount: mailCount.get(a.label) ?? 0, task,
       goal: task ? goalById.get(task.goalId) : undefined, rootPath: swarm.rootPath, hasEscalation: escalated.has(a.label),
-      onViewTerminal, dimmed: related !== null && !related.has(a.label), tileRef: refFor(a.id),
+      onViewTerminal, asChats, dimmed: related !== null && !related.has(a.label), tileRef: refFor(a.id),
       finishedLine: finishedLines.get(a.id), width: layout.tiles.get(a.label)?.w ?? 260,
     };
   };

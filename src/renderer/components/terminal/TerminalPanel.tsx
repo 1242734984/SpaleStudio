@@ -79,6 +79,7 @@ import { terminalRemote } from '../../stores/terminal-remote-store';
 import { useSshLaunchStore } from '../../lib/ssh-launch';
 import { startSshConversations } from '../../lib/ssh-conversation';
 import { askedIn, TerminalBrowserAsk } from './TileAsk';
+import { useTurnWaiting } from './use-turn-waiting';
 import { pasteOverSsh } from '../../lib/ssh-upload';
 import { cursorPlace, typedLineVerdict, type LineStart } from '../../lib/typed-secret';
 
@@ -304,7 +305,8 @@ const TerminalPanelContent: React.FC<TerminalPanelProps> = ({
   }, [guiMode]);
   const guiShown = guiMode || guiLeaving;
   const guiPorts = useRef<AgentGuiInputPorts | null>(null);
-  const asking = useNotificationStore(s => guiMode && !!askedIn(s, session.id));
+  const waitsInTerminal = useTurnWaiting(liveSession, guiMode);
+  const asking = useNotificationStore(s => guiMode && !!askedIn(s, session.id)) || waitsInTerminal;
   const visible = panelVisible && !guiMode;
   const parkedInTabs = useRef(false);
   parkedInTabs.current = deck && guiMode;

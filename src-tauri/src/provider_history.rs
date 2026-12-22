@@ -710,6 +710,27 @@ fn messages(value: &Value, provider: &str, position: u64) -> Vec<Value> {
     }
     out
 }
+fn claude_said_midway(value: &Value) -> Option<Value> {
+    let queued = &value["attachment"];
+    if queued["type"] != "queued_command"
+        || queued["commandMode"].as_str().is_some_and(|mode| mode != "prompt")
+        || queued["origin"]["kind"].as_str().is_some_and(|kind| kind != "human")
+        || queued["isMeta"] == true
+    {
+        return None;
+    }
+    let content = queued.get("prompt").filter(|prompt| prompt.is_string() || prompt.is_array())?;
+    Some(json!({"type":"user","message":{"role":"user","content":content}}))
+}
+fn claude_started(value: &Value, position: u64) -> Option<Value> {
+    if value["type"] != "call-started" || claude_not_said(value) {
+        return None;
+    }
+    let call = call_id(&value["toolUseId"])?;
+    let mut row = item(format!("{position}:0"), "tool", &tool_text(value["name"].as_str()?, value.get("input")), Some(&call), false);
+    row["started"] = json!(true);
+    Some(row)
+}
 fn said_messages(value: &Value, provider: &str, position: u64) -> Vec<Value> {
     let mut out = Vec::new();
     if provider == "codex" {
@@ -771,6 +792,9 @@ fn said_messages(value: &Value, provider: &str, position: u64) -> Vec<Value> {
     }
     if value["isMeta"] == true || claude_not_said(value) {
         return out;
+    }
+    if value["type"] == "attachment" {
+        return claude_said_midway(value).map(|row| said_messages(&row, provider, position)).unwrap_or(out);
     }
     let role = match value["type"].as_str() {
         Some("user") => "user",
@@ -999,6 +1023,7 @@ fn read_with(homes: &Homes, input: &Value) -> Result<Value> {
     let mut part = numeric(&cursor, "p", 0, 256)? as usize;
     let mut skipping = cursor.get("s").and_then(Value::as_u64);
     let fresh = input.get("cursor").map_or(true, |c| c.is_null() || c.as_str() == Some(""));
+    let live = provider == "claude" && input["live"] == true;
     if fresh {
         if let Some(tail) = input.get("tail").and_then(Value::as_u64) {
             if tail > 0 && length > tail {
@@ -1064,7 +1089,11 @@ fn read_with(homes: &Homes, input: &Value) -> Result<Value> {
                     if recorded.is_some_and(|recorded| recorded != id) {
                         return Err("CLI record belongs to another session.".into());
                     }
-                    timed(messages(&v, provider, start), timestamp(v.get("timestamp")))
+                    let mut rows = messages(&v, provider, start);
+                    if live {
+                        rows.extend(claude_started(&v, start));
+                    }
+                    timed(rows, timestamp(v.get("timestamp")))
                 }
                 Err(_) => Vec::new(),
             }
@@ -1843,6 +1872,44 @@ mod tests {
         assert_eq!(m[2]["text"], "[Image #1] what is this");
         assert_eq!(m[3]["text"], "[Attachment retained in the original CLI history.]");
         assert_eq!(m[4]["text"], "A robot.");
+    }
+    #[test]
+    fn a_running_tool_is_told_only_to_a_live_reader() {
+        let s = Scratch::new();
+        let input = json!({"command":"ping -n 7 127.0.0.1"});
+        s.log("claude", A, &[
+            claude("user", json!("Ping it")),
+            json!({"type":"call-started","sessionId":A,"timestamp":"2026-12-22T13:45:19.598Z","toolUseId":"toolu_7","name":"PowerShell","input":input}),
+            claude("assistant", json!([{"type":"text","text":"I will ping."}])),
+            claude("assistant", json!([{"type":"tool_use","id":"toolu_7","name":"PowerShell","input":input}])),
+        ]);
+        let plain = read_with(&s.homes, &json!({"provider":"claude","id":A})).unwrap();
+        let rows = plain["messages"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().all(|row| row.get("started").is_none()));
+        let live = read_with(&s.homes, &json!({"provider":"claude","id":A,"live":true})).unwrap();
+        let rows = live["messages"].as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        assert_eq!((rows[1]["started"].as_bool(), rows[1]["callId"].as_str(), rows[1]["role"].as_str()), (Some(true), Some("toolu_7"), Some("tool")));
+        assert_eq!(rows[1]["text"], rows[3]["text"]);
+        assert!(rows[1]["time"].as_i64().unwrap() > 0);
+        assert!(rows[3].get("started").is_none());
+    }
+    #[test]
+    fn a_message_sent_while_the_agent_worked_is_part_of_the_conversation() {
+        let s = Scratch::new();
+        let queued = |prompt: Value, mode: &str, origin: &str| json!({"type":"attachment","sessionId":A,"isSidechain":false,
+            "attachment":{"type":"queued_command","prompt":prompt,"commandMode":mode,"origin":{"kind":origin}}});
+        s.log("claude", A, &[
+            claude("user", json!("Start")),
+            queued(json!("all in chat too"), "prompt", "human"),
+            queued(json!([{"type":"text","text":"[Image #1] and here"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo"}}]), "prompt", "human"),
+            queued(json!("<task-notification>done</task-notification>"), "task-notification", "task-notification"),
+            json!({"type":"attachment","sessionId":A,"attachment":{"type":"date","text":"today"}}),
+        ]);
+        let page = read_with(&s.homes, &json!({"provider":"claude","id":A})).unwrap();
+        let rows: Vec<_> = page["messages"].as_array().unwrap().iter().map(|row| (row["role"].as_str().unwrap(), row["text"].as_str().unwrap())).collect();
+        assert_eq!(rows, vec![("user", "Start"), ("user", "all in chat too"), ("user", "[Image #1] and here"), ("user", "[Attachment retained in the original CLI history.]")]);
     }
     #[test]
     fn a_skimmed_record_is_still_valid_json_wherever_a_string_is_cut() {

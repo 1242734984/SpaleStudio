@@ -226,10 +226,12 @@ const ApiRow: React.FC<{ api: CustomApi; onEdit: () => void }> = ({ api, onEdit 
   );
 };
 
-export const CustomApisSection: React.FC = () => {
+const newDraft = (): Draft => ({ id: '', name: '', baseUrl: '', key: '', isNew: true, models: [emptyModel()] });
+
+export const CustomApisSection: React.FC<{ startWithNew?: boolean }> = ({ startWithNew }) => {
   const apis = useSettingsStore(s => s.settings.customApis);
   const list = useMemo(() => apis ?? [], [apis]);
-  const [editing, setEditing] = useState<Draft | null>(null);
+  const [editing, setEditing] = useState<Draft | null>(() => (startWithNew && !list.length ? newDraft() : null));
   return (
     <>
       <div className="settings-group-label">Custom APIs</div>
@@ -248,7 +250,7 @@ export const CustomApisSection: React.FC = () => {
         ? <Editor key={editing.id || 'new'} initial={editing} taken={list.map(a => a.id)} onDone={() => setEditing(null)} />
         : (
           <div className="custom-api-actions" style={{ marginTop: 10 }}>
-            <button className="btn btn-secondary btn-sm" onClick={() => setEditing({ id: '', name: '', baseUrl: '', key: '', isNew: true, models: [emptyModel()] })}>
+            <button className="btn btn-secondary btn-sm" onClick={() => setEditing(newDraft())}>
               <Plus size={13} /> Add custom API
             </button>
           </div>

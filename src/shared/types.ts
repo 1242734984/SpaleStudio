@@ -207,7 +207,10 @@ export interface TerminalRuntimeSnapshot {
   remote?: TerminalRemote | null;
   /** What the agent running in it was started with on its command line; only while one runs there. */
   launch?: AgentLaunch;
+  turn?: { state: AgentTurnState; at: number; conversation: string };
 }
+
+export type AgentTurnState = 'working' | 'waiting' | 'idle';
 
 /**
  * What an agent's command line named for its run, of the things a chat face shows: the Codex profile it was
@@ -404,7 +407,7 @@ export interface TerminalCreateOptions {
   oneShot?: boolean;
 }
 
-export type CliResolution = { file: string; args: string[]; resolvedFrom: string; managedUpdates?: boolean; version?: string; warning?: string; source?: string };
+export type CliResolution = { file: string; args: string[]; resolvedFrom: string; managedUpdates?: boolean; version?: string; warning?: string; updated?: boolean; source?: string };
 export type CliResolutionError = { error: string; agent?: string; errorCode?: string; installed?: boolean };
 export type CliResolveResult = CliResolution | CliResolutionError;
 /** What is known of a newer SpaleStudio (`src-tauri/src/app_update.rs`). What follows `error` is there only with a release. */
@@ -2288,6 +2291,7 @@ export interface IpcApi extends WorkflowAuthorityBridge {
 
   cliResolve: (agentId: string) => Promise<CliResolveResult>;
   cliPrepareLaunch?: (agentId: string) => Promise<CliResolveResult>;
+  cliUpdateNow?: (agentId: string) => Promise<CliResolveResult>;
   cliPreparationStatus?: (agentId: string) => Promise<CliPreparationProgress>;
   cliCapabilities: (cliId: string, bin: string, force?: boolean) => Promise<AgentCliCapabilities>;
   clineHubEnsure?: (root: string) => Promise<{ running: boolean; started: boolean; pid?: number | null; error?: string }>;

@@ -1,5 +1,6 @@
 import { Terminal } from '@xterm/xterm';
 import { SerializeAddon } from '@xterm/addon-serialize';
+import { unwatchAgentScreen, watchAgentScreen } from './agent-screen';
 
 interface Offscreen { term: Terminal; serializer: SerializeAddon }
 
@@ -17,6 +18,7 @@ export function keepOffscreenScreen(sessionId: string, cols: number, rows: numbe
   const serializer = new SerializeAddon();
   term.loadAddon(serializer);
   screens.set(sessionId, { term, serializer });
+  watchAgentScreen(sessionId, term);
   feed();
 }
 
@@ -32,6 +34,7 @@ export function forgetOffscreenScreen(sessionId: string): void {
   const screen = screens.get(sessionId);
   if (!screen) return;
   screens.delete(sessionId);
+  unwatchAgentScreen(sessionId, screen.term);
   screen.term.dispose();
   if (!screens.size) { stopFeed?.(); stopFeed = null; }
 }

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Lock, Plus, SquareTerminal, X } from 'lucide-react';
+import { Check, ChevronDown, Download, Lock, Plus, SquareTerminal, X } from 'lucide-react';
+import { AgentCliProgress, AgentCliUpdate, startAgentInstall } from '../agents/AgentCliCare';
 import { Popover } from '../common/Popover';
 import { AGENT_CLIS, AGENT_CLI_BY_ID } from '../../../shared/agent-clis';
 import type { ChatModelChoice } from '../../../shared/chat-types';
@@ -44,12 +45,13 @@ function useCliModels(cli: string | null): { models: ChatModelChoice[]; loading:
   }, [caps]);
 }
 
-const Row: React.FC<{ title: string; tip?: string; detail?: string; model?: boolean; current?: boolean; onPick: () => void; onRemove?: () => void; removeLabel?: string }> = ({ title, tip, detail, model, current, onPick, onRemove, removeLabel }) =>
-  <div className={`agent-menu-item${model ? ' agent-menu-item--model' : ''}`}>
+const Row: React.FC<{ title: string; tip?: string; detail?: string; model?: boolean; current?: boolean; onPick: () => void; onRemove?: () => void; removeLabel?: string; act?: string; beside?: React.ReactNode }> = ({ title, tip, detail, model, current, onPick, onRemove, removeLabel, act, beside }) =>
+  <div className={`agent-menu-item${model ? ' agent-menu-item--model' : ''}${beside ? ' agent-menu-item--care' : ''}`}>
     <button type="button" className="asg-menu-row" aria-current={current || undefined} title={tip} onClick={onPick}>
       <span className="asg-menu-row-text"><span className="asg-menu-row-title">{title}</span>{detail && <span className="asg-menu-row-detail">{detail}</span>}</span>
-      <span className="asg-menu-row-check">{current && <Check size={13} strokeWidth={3} aria-hidden="true" />}</span>
+      {act ? <span className="asg-menu-row-action">{act}</span> : <span className="asg-menu-row-check">{current && <Check size={13} strokeWidth={3} aria-hidden="true" />}</span>}
     </button>
+    {beside}
     {onRemove && <button type="button" className="agent-menu-remove" aria-label={removeLabel} title={removeLabel} onClick={onRemove}><X size={12} aria-hidden="true" /></button>}
   </div>;
 
@@ -108,6 +110,8 @@ const AgentMenu: React.FC<{ anchor: React.RefObject<HTMLButtonElement | null>; p
   const installed = computerId ? remote : local;
   const { shortcuts, hidden } = useAgentShortcuts();
   const [adding, setAdding] = useState(false);
+  const [missing, setMissing] = useState(false);
+  const absent = !computerId && installed ? AGENT_CLIS.filter(cli => !installed[cli.id] && cli.id !== provider) : [];
   const clis = useMemo(() => AGENT_CLIS.filter(cli => cli.id === provider || installed?.[cli.id]).map(cli => cli.id), [installed, provider]);
   const groups = clis.map(cli => ({ cli, shown: cli === provider || !hidden.includes(cli), shortcuts: shortcuts.filter(s => s.cli === cli) }))
     .filter(group => group.shown || group.shortcuts.length);
@@ -125,8 +129,10 @@ const AgentMenu: React.FC<{ anchor: React.RefObject<HTMLButtonElement | null>; p
           {group.shown
             ? <Row title={name} detail={group.cli === provider ? 'Running in this tile' : undefined} current={plainCurrent}
               onPick={() => choose({ cli: group.cli, label: name }, plainCurrent)}
-              onRemove={group.cli === provider ? undefined : () => setAgentCliShown(group.cli, false)} removeLabel={`Take ${name} off this list`} />
+              onRemove={group.cli === provider ? undefined : () => setAgentCliShown(group.cli, false)} removeLabel={`Take ${name} off this list`}
+              beside={computerId ? undefined : <AgentCliUpdate cliId={group.cli} />} />
             : <span className="agent-menu-group">{name}</span>}
+          {!computerId && <AgentCliProgress cliId={group.cli} />}
           {group.shortcuts.map(s => {
             const current = s.id === started && s.cli === provider;
             return <Row key={s.id} model title={s.label} tip={s.model} current={current}
@@ -135,11 +141,18 @@ const AgentMenu: React.FC<{ anchor: React.RefObject<HTMLButtonElement | null>; p
           })}
         </React.Fragment>;
       })}
+      {missing && absent.map(cli => <React.Fragment key={cli.id}>
+        <Row title={cli.name} detail="Not installed" act="Install" onPick={() => startAgentInstall(cli.id)} />
+        <AgentCliProgress cliId={cli.id} />
+      </React.Fragment>)}
       {!installed && <p className="asg-menu-empty">{where ? `Looking on ${where}…` : 'Looking for other agent CLIs…'}</p>}
     </div>
     {adding
       ? <Adder clis={clis} start={provider} hidden={hidden} shortcuts={shortcuts} onDone={() => setAdding(false)} />
-      : <button type="button" className="agent-menu-add" onClick={() => setAdding(true)}><Plus size={12} aria-hidden="true" /> Add shortcut</button>}
+      : <>
+        <button type="button" className="agent-menu-add" onClick={() => setAdding(true)}><Plus size={12} aria-hidden="true" /> Add shortcut</button>
+        {absent.length > 0 && <button type="button" className="agent-menu-add agent-menu-add--install" aria-expanded={missing} onClick={() => setMissing(value => !value)}><Download size={12} aria-hidden="true" /> {missing ? 'Hide agents that are not installed' : 'Install another agent'}</button>}
+      </>}
   </Popover>;
 };
 

@@ -11,6 +11,7 @@ export interface AgentCli {
   extra?: boolean;
   installHint: string;
   installCmd?: string;
+  updateCmd?: string;
   installDocs?: string;
   permissionRe?: RegExp;
   idleRe?: RegExp;
@@ -82,6 +83,7 @@ export const AGENT_CLIS: AgentCli[] = ([
     blurb: "Long runs, edits spread over many files",
     installHint: 'npm i -g @anthropic-ai/claude-code',
     installCmd: 'npm i -g @anthropic-ai/claude-code',
+    updateCmd: 'update',
     permissionRe: new RegExp(`(?:${srcOf(CLAUDE_MENU_OPTIONS)}|${srcOf(CLAUDE_MENU_QUESTIONS)}|${CONSENT_GATE_SRC})`),
     idleRe: /│\s*>\s*│|╰[─]+╯/,
     autoMode: {
@@ -102,6 +104,7 @@ export const AGENT_CLIS: AgentCli[] = ([
     blurb: "Tight, sandboxed changes and quick reviews",
     installHint: 'npm i -g @openai/codex',
     installCmd: 'npm i -g @openai/codex',
+    updateCmd: 'update',
     permissionRe: /(?:Allow command\?|(?:Would you like|Do you want) to run (?:this|the following) command\?|Approve (?:this|the) (?:command|edit|change|tool)\?|Run this command\?|\[y\/N\]|Do you trust the contents)/i,
     promptStrategy: 'inline-arg', inlineTemplate: '{command} {prompt}',
     autoApproveFlag: '--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust', manualApproveFlag: '--ask-for-approval on-request --sandbox workspace-write', planModeFlag: '--sandbox read-only --ask-for-approval on-request',
@@ -114,6 +117,7 @@ export const AGENT_CLIS: AgentCli[] = ([
     blurb: "Open models, whichever provider you point it at",
     installHint: 'npm i -g opencode-ai@latest',
     installCmd: 'npm i -g opencode-ai@latest',
+    updateCmd: 'upgrade',
     permissionRe: /(?:Allow|Approve|Permission|Do you want to)\b.*(?:\?|\[y\/N\]|\(y\/n\))/i,
     promptStrategy: 'inline-arg', inlineTemplate: '{command} --prompt {prompt}',
     autoApproveEnv: { OPENCODE_PERMISSION: '{"*":"allow"}' }, manualApproveEnv: { OPENCODE_PERMISSION: '{"*":"ask"}' },
@@ -241,6 +245,11 @@ export function idlePatternFor(id: string | undefined | null): RegExp {
 export function looksBusy(id: string | undefined | null, recent: string): boolean {
   const re = getAgentCli(id ?? undefined)?.busyRe;
   return !!re && re.test(recent);
+}
+
+export function screenSaysWorking(screen: string): boolean {
+  const recent = screen.replace(/\s+$/, '').split(/\r?\n/).slice(-14).join('\n').slice(-1800);
+  return /esc\s*(?:to\s*)?interrupt/i.test(recent) || /(?:^|\s)\p{L}{3,}(?:…|\.\.\.)\s*\(/mu.test(recent);
 }
 
 export function stripAnsi(text: string): string {

@@ -132,7 +132,7 @@
   let callId = 0;
 
   const ASYNC = new Set([
-    'cliPrepareLaunch',
+    'cliPrepareLaunch', 'cliUpdateNow',
     'appUpdateCheck',
     'claudeCodeDetect', 'claudeSessionsList', 'claudeLastMode', 'customApi',
     'agentUsageBatch',

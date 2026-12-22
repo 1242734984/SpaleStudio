@@ -344,6 +344,11 @@ items: past that the newest page leaves out its oldest rows (`truncated`) and a 
 A session whose agent is asking something has `choices`, the words to answer with, and `choiceNotes`, the explanation
 under each in the same order (an empty text where there is none, and an empty list when none has one).
 
+A session that works has `live` while its transcript is being read on a connection that watches: what its screen says
+before its own file has it. `since` (when the turn began, ms), `tokens`, `thinking`, `writing`, `doing` (the tool it
+runs now, in its own words) and `said` (the newest message), each only when known. It is for Claude Code; of Codex
+only `since` is known. It stops five minutes after the last `session.transcript`.
+
 `sessions.watch` looks every second. It pushes `{kind:"session", session}` for each session whose `RemoteSession`
 changed, `{kind:"transcript", sessionId, cursor}` when a session's transcript has something new (read it with
 `session.transcript`), and `{kind:"session-closed", sessionId}` when one is gone.

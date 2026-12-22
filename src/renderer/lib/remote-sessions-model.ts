@@ -61,7 +61,10 @@ export interface RemoteSession {
   /** What the agent wrote under each of them, '' where nothing; empty when it wrote nothing at all. */
   choiceNotes: string[];
   createdAt: string;
+  live?: RemoteLive;
 }
+
+export interface RemoteLive { since?: number; tokens?: string; thinking?: boolean; writing?: boolean; doing?: string; said?: string }
 
 export interface RemoteWorkspace { id: string; name: string; path: string | null; sessionIds: string[] }
 
@@ -82,10 +85,7 @@ function clip(text: string, most: number): string {
 
 const leafName = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
-export function screenSaysWorking(screen: string): boolean {
-  const recent = screen.replace(/\s+$/, '').split(/\r?\n/).slice(-14).join('\n').slice(-1800);
-  return /esc\s*(?:to\s*)?interrupt/i.test(recent) || /(?:^|\s)\p{L}{3,}(?:…|\.\.\.)\s*\(/mu.test(recent);
-}
+export { screenSaysWorking } from '../../shared/agent-clis';
 
 export function remoteSessionState(facts: { ended: boolean; asking: boolean; turnRunning: boolean; busyScreen: boolean }): RemoteSessionState {
   if (facts.ended) return 'ended';

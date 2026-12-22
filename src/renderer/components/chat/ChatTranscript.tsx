@@ -1,6 +1,7 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronRight, CircleAlert, Copy, FilePen, FileText, Search, SquareTerminal, Wrench, X, type LucideIcon } from 'lucide-react';
-import { answerAttachmentIds, formatElapsed, formatMessageTime } from './chat-assist';
+import { answerAttachmentIds, formatMessageTime } from './chat-assist';
+import { WorkBar } from './WorkBar';
 import { enhanceCodeBlocks, runCodeAction } from './chat-code-blocks';
 import { ChatFind } from './ChatFind';
 import { ChatQuote } from './ChatQuote';
@@ -208,29 +209,6 @@ const WorkGroup: React.FC<{ items: ChatItem[]; running: boolean; threadId?: stri
 };
 
 /** What the agent is doing now, in a place of its own over the message box: it stays put while the conversation moves. */
-const WorkBar: React.FC<{ doing: string; since?: number; tokens?: string; onInterrupt?: () => void }> = ({ doing, since, tokens, onInterrupt }) => {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!since) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [since]);
-  return (
-    <div className="chat-working-row">
-      <i aria-hidden="true" />
-      <div className="chat-working-row__words">
-        <b role="status" title={doing}>{doing}</b>
-        {(!!since || !!tokens) && <small>
-          {!!since && <time className="chat-working-row__time">{formatElapsed(now - since)}</time>}
-          {!!since && !!tokens && <span aria-hidden="true">·</span>}
-          {!!tokens && <span className="chat-working-row__tokens">{tokens} tokens</span>}
-        </small>}
-      </div>
-      {onInterrupt && <button type="button" className="chat-working-row__stop" onClick={onInterrupt}>Interrupt</button>}
-    </div>
-  );
-};
-
 const CLIENT_NOTICE = /^Full-history hydration is deprecated\b/;
 
 const ItemRow: React.FC<{ item: ChatItem; threadId?: string; retryText?: string; state?: MessageStateKind; onApprove: (requestId: string, decision: string) => void }> = ({ item, threadId, retryText, state, onApprove }) => {
@@ -264,7 +242,7 @@ export interface ChatTranscriptProps {
    */
   receipts?: 'taken' | 'answered';
   /** What the agent's own program says of its work now: since when, and how many tokens it wrote. */
-  work?: { since?: number; tokens?: string };
+  work?: { since?: number; tokens?: string; doing?: string };
   onInterrupt?: () => void;
 }
 
@@ -343,6 +321,6 @@ export const ChatTranscript: React.FC<ChatTranscriptProps> = ({ threadId, items,
         {awayFromEnd && <div className="chat-scroll-end"><button type="button" onPointerDown={event => event.preventDefault()} onClick={scrollToEnd}><ChevronDown size={13} aria-hidden="true" />Scroll to end{running && <span>· Working</span>}</button></div>}
       </div>
     </div>
-    {running && (!pending || receipts === 'taken') && <WorkBar doing={doingNow(items, status)} since={work?.since ?? turnStart} tokens={work?.tokens} onInterrupt={onInterrupt} />}
+    {running && (!pending || receipts === 'taken') && <WorkBar doing={doingNow(items, status, work?.doing)} since={work?.since ?? turnStart} tokens={work?.tokens} onInterrupt={onInterrupt} />}
   </>;
 };

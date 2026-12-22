@@ -63,7 +63,7 @@ interface SwarmStoreState {
   destroySwarm: (workspaceId: string) => Promise<void>;
   setSwarmStatus: (workspaceId: string, status: SwarmStatus) => void;
   setSwarmGoal: (workspaceId: string, goal: string) => void;
-  patchSwarm: (workspaceId: string, patch: Partial<Pick<SwarmRecord, 'ownBranches' | 'checkCommand' | 'merges'>>) => void;
+  patchSwarm: (workspaceId: string, patch: Partial<Pick<SwarmRecord, 'ownBranches' | 'checkCommand' | 'merges' | 'agentView'>>) => void;
   setAgents: (workspaceId: string, agents: SwarmAgent[]) => void;
   addAgent: (workspaceId: string, agent: SwarmAgent) => void;
   removeAgent: (workspaceId: string, agentId: string) => void;

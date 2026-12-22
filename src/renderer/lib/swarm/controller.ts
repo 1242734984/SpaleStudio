@@ -730,6 +730,7 @@ class SwarmController {
       shape: req.shape,
       supportingKnowledge: req.supportingKnowledge, selectedSkills: req.selectedSkills,
       customSkills: req.customSkills, skillOverrides: req.skillOverrides, status: 'idle', createdAt: now,
+      ...(req.agentView === 'chat' ? { agentView: 'chat' as const } : {}),
       agents, messages: [], goals: [], tasks: [], planEventIds: [],
       mailSecret: newMailSecret(),
       lazyWorkers: initialWorkers(agents).length < agents.length,
